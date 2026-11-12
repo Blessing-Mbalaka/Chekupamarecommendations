@@ -13,6 +13,7 @@ from core.services.temp_functions.commonquestions import (
 )
 from ingestion.models import ContentChunk
 from learning.models import AssessmentQuestion, BaselineAssessment, Course, Material
+from learning.services.discovery import REPUTABLE_PROVIDER_NAMES
 from chatbot.services.chat_engine import (
     _refresh_academic_discovery,
     _select_matches,
@@ -251,6 +252,24 @@ class ChatbotFlowTests(TestCase):
         self.assertEqual(discovery["statuses"][0]["name"], "Crossref")
         self.assertEqual(discovery["statuses"][0]["count"], 1)
         self.assertEqual(discovery["material_ids"], [self.material.pk])
+
+    @patch("chatbot.services.chat_engine.import_curated_results", return_value=[])
+    @patch("chatbot.services.chat_engine.discover_curated_content")
+    @patch("chatbot.services.chat_engine.refine_search_query", return_value=("feedback loops healthcare review", "test-refiner"))
+    def test_chat_discovery_uses_refined_search_string(self, mock_refine, mock_discover, _mock_import):
+        cache.clear()
+        mock_discover.return_value = {"results": [], "providers": []}
+
+        discovery = _refresh_academic_discovery("Please find readings about feedback", course=self.course)
+
+        mock_refine.assert_called_once_with("Please find readings about feedback", challenge_text="")
+        mock_discover.assert_called_once_with(
+            "feedback loops healthcare review",
+            selected_providers=REPUTABLE_PROVIDER_NAMES,
+            limit_per_provider=5,
+        )
+        self.assertEqual(discovery["search_query"], "feedback loops healthcare review")
+        self.assertEqual(discovery["query_backend"], "test-refiner")
 
     @patch("chatbot.services.chat_engine.import_curated_results", side_effect=ValueError("malformed provider result"))
     @patch("chatbot.services.chat_engine.discover_curated_content")

@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.conf import settings
 
 from ingestion.services.vector_store import index_material
 
@@ -117,13 +118,30 @@ class AttemptAnswerAdmin(admin.ModelAdmin):
     list_display = ("attempt", "question", "is_correct")
 
 
+class QuizFeatureAdminMixin:
+    def has_module_permission(self, request):
+        return settings.QUIZZES_ENABLED and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        return settings.QUIZZES_ENABLED and super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return settings.QUIZZES_ENABLED and super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return settings.QUIZZES_ENABLED and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return settings.QUIZZES_ENABLED and super().has_delete_permission(request, obj)
+
+
 class QuizQuestionInline(admin.StackedInline):
     model = QuizQuestion
     extra = 0
 
 
 @admin.register(Quiz)
-class QuizAdmin(admin.ModelAdmin):
+class QuizAdmin(QuizFeatureAdminMixin, admin.ModelAdmin):
     list_display = ("title", "course", "is_published", "created_by", "updated_at")
     list_filter = ("course", "is_published")
     search_fields = ("title", "description", "course__code")
@@ -131,13 +149,13 @@ class QuizAdmin(admin.ModelAdmin):
 
 
 @admin.register(QuizAttempt)
-class QuizAttemptAdmin(admin.ModelAdmin):
+class QuizAttemptAdmin(QuizFeatureAdminMixin, admin.ModelAdmin):
     list_display = ("quiz", "student", "score", "max_score", "submitted_at")
     list_filter = ("quiz__course", "quiz")
 
 
 @admin.register(QuizAnswer)
-class QuizAnswerAdmin(admin.ModelAdmin):
+class QuizAnswerAdmin(QuizFeatureAdminMixin, admin.ModelAdmin):
     list_display = ("attempt", "question", "is_correct", "awarded_points")
     list_filter = ("is_correct",)
 

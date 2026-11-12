@@ -1,9 +1,10 @@
 from __future__ import annotations
-from institutions.tenancy import scope_key
+from institutions.tenancy import scope_key, current_institution_id
 
 import hashlib
 import math
 import re
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 
@@ -20,6 +21,10 @@ RETRIEVAL_CACHE_TTL_SECONDS = 300
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
 WORD_PATTERN = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
+
+
+class EmbeddingUnavailable(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -224,7 +229,7 @@ def _pptx_text(file) -> str:
     return "\n\f\n".join(slides)
 
 
-def material_source_text(material: Material) -> str:
+def material_source_text(material: Material, *, strict: bool = False) -> str:
     if material.file:
         filename = material.file.name.lower()
         try:
@@ -242,23 +247,32 @@ def material_source_text(material: Material) -> str:
             if filename.endswith(".pptx"):
                 return _pptx_text(material.file)
         except (OSError, ValueError, ImportError):
-            pass
+            if strict:
+                raise
         finally:
             material.file.close()
-        return material.semantic_text
+        return "" if strict else material.semantic_text
     if material.semantic_text:
         return material.semantic_text
     return ""
 
 
-def index_material(material: Material, *, text: str = "", research_video=None) -> list[ContentChunk]:
+def index_material(material: Material, *, text: str = "", research_video=None, progress=None, require_embeddings=False) -> list[ContentChunk]:
     source_text = normalize_document_text(text or material_source_text(material))
+    if progress:
+        progress("chunking")
     drafts = split_document(source_text)
+    if progress:
+        progress("embedding")
     embedding_results = (
         [embed_text(drafts[0].text)]
         if len(drafts) == 1
         else embed_texts([draft.text for draft in drafts])
     )
+    if len(embedding_results) != len(drafts):
+        raise ValueError("Embedding provider returned an incomplete batch.")
+    if require_embeddings and any(not embedding for embedding, _ in embedding_results):
+        raise EmbeddingUnavailable("Embedding service unavailable or overloaded. Retry when the model is available. Existing indexed content was preserved.")
     pending: list[ContentChunk] = []
     for ordinal, (draft, embedding_result) in enumerate(zip(drafts, embedding_results)):
         embedding, backend = embedding_result
@@ -290,13 +304,21 @@ def index_material(material: Material, *, text: str = "", research_video=None) -
 
 
 def _corpus_cache_key(course_id) -> str:
-    return f"rag-corpus:{scope_key()}:{course_id or 'all'}"
+    revision = cache.get(_corpus_revision_key(), "initial")
+    return f"rag-corpus:{scope_key()}:{course_id or 'all'}:{revision}"
+
+
+def _corpus_revision_key() -> str:
+    return f"rag-corpus-revision:{current_institution_id() or 'maintenance'}"
 
 
 def invalidate_retrieval_cache(course_id=None) -> None:
     """Drop the cached scoring corpus for a course, and the cross-course cache that also covers it."""
 
-    cache.delete_many({_corpus_cache_key(course_id), _corpus_cache_key(None)})
+    # Workers have a system actor; request caches have individual user actors.
+    # A shared institution revision invalidates every actor across processes.
+    # Unique values avoid relying on an atomic increment in the file cache.
+    cache.set(_corpus_revision_key(), uuid.uuid4().hex, timeout=None)
 
 
 def _invalidate_cache_for_chunk(sender, instance, **kwargs) -> None:
@@ -390,14 +412,14 @@ def _semantic_scores(query_embedding: list[float], embeddings: list[list[float]]
     return scores
 
 
-def retrieve_chunks(query: str, *, course, limit: int = 5) -> list[dict]:
+def retrieve_chunks(query: str, *, course, limit: int = 5, use_semantic: bool = True) -> list[dict]:
     if course is None:
         raise ValueError("A course is required for embedding retrieval.")
     corpus = _load_scoring_corpus(course)
     if not corpus["ids"]:
         return []
 
-    query_embedding, _ = embed_text(query)
+    query_embedding, _ = embed_text(query) if use_semantic else ([], "disabled")
     semantic_scores = _semantic_scores(query_embedding, corpus["embeddings"])
     lexical_scores = _bm25_scores(corpus["texts"], _tokens(query))
     max_semantic = max(semantic_scores, default=0.0)

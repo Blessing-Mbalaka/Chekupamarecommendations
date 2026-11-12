@@ -5,7 +5,7 @@
 <section class="panel quiz-taking-card">
     {% if quiz.instructions %}<div class="grounding-notice">{{ quiz.instructions }}</div>{% endif %}
     {% if questions %}
-        <form method="post" class="quiz-form">{% csrf_token %}{{ form.as_p }}<button class="primary-button" type="submit">Submit quiz</button></form>
+        <form method="post" class="quiz-form" id="quiz-submission">{% csrf_token %}{{ form.as_p }}<button class="primary-button" type="submit">Submit quiz</button></form>
     {% else %}<p class="muted">This quiz does not have questions yet.</p>{% endif %}
 </section>
 {% endblock %}

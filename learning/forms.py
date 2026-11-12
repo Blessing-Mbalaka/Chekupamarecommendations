@@ -1,4 +1,5 @@
 from django import forms
+from django.core.validators import MinValueValidator
 
 from .models import AssessmentQuestion, Material, Quiz, QuizQuestion
 
@@ -24,6 +25,12 @@ class AssessmentSubmissionForm(forms.Form):
 
 
 class QuizForm(forms.ModelForm):
+    def clean_course(self):
+        course = self.cleaned_data['course']
+        if self.instance.pk and self.instance.course_id != course.pk and (self.instance.questions.exists() or self.instance.attempts.exists()):
+            raise forms.ValidationError('A quiz with questions or attempts cannot be moved to another module. Create a new quiz instead.')
+        return course
+
     class Meta:
         model = Quiz
         fields = ["course", "title", "description", "instructions", "is_published"]
@@ -51,6 +58,10 @@ class QuizQuestionForm(forms.ModelForm):
     def __init__(self, *args, quiz=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.quiz = quiz or getattr(self.instance, "quiz", None)
+        self.fields['points'].min_value = 1
+        self.fields['points'].validators.append(MinValueValidator(1))
+        self.fields['points'].widget.attrs['min'] = 1
+        self.fields['correct_answer'].help_text = 'Multiple choice: match one option exactly. Short answer: comma-separated marking keywords; at least half must match.'
         if self.quiz:
             self.fields["source_material"].queryset = Material.objects.filter(
                 course=self.quiz.course, is_validated=True
@@ -66,7 +77,10 @@ class QuizQuestionForm(forms.ModelForm):
                 self.add_error("options_text", "Multiple-choice questions need at least two options.")
             if cleaned.get("correct_answer", "").strip() not in options:
                 self.add_error("correct_answer", "The correct answer must exactly match one option.")
-        cleaned["options"] = options
+            if len({option.casefold() for option in options}) != len(options):
+                self.add_error('options_text', 'Answer options must be different from each other.')
+        cleaned['correct_answer'] = cleaned.get('correct_answer', '').strip()
+        cleaned["options"] = options if cleaned.get('question_type') == 'mcq' else []
         return cleaned
 
     def save(self, commit=True):
@@ -98,9 +112,13 @@ class QuizGenerationForm(forms.Form):
 
 
 class QuizSubmissionForm(forms.Form):
+    revision = forms.CharField(widget=forms.HiddenInput)
+
     def __init__(self, *args, questions=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.questions = questions or []
+        from .services.quizzes import quiz_revision
+        self.fields['revision'].initial = quiz_revision(self.questions)
         for question in self.questions:
             name = f"question_{question.pk}"
             if question.question_type == QuizQuestion.QuestionType.MULTIPLE_CHOICE:
@@ -113,4 +131,12 @@ class QuizSubmissionForm(forms.Form):
                 self.fields[name] = forms.CharField(
                     label=question.prompt,
                     widget=forms.Textarea(attrs={"rows": 3}),
+                    help_text='Short answers are marked against the lecturer’s marking keywords.',
                 )
+
+    def clean_revision(self):
+        from .services.quizzes import quiz_revision
+        revision = self.cleaned_data['revision']
+        if revision != quiz_revision(self.questions):
+            raise forms.ValidationError('This quiz changed while you were answering. Reload it and review your answers before submitting.')
+        return revision

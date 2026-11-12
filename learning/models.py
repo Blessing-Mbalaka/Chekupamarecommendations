@@ -378,10 +378,43 @@ class QuizAttempt(InstitutionOwnedModel):
 
 class QuizAnswer(InstitutionOwnedModel):
     attempt = models.ForeignKey(QuizAttempt, on_delete=models.CASCADE, related_name="answers")
-    question = models.ForeignKey(QuizQuestion, on_delete=models.CASCADE, related_name="answers")
+    question = models.ForeignKey(QuizQuestion, on_delete=models.SET_NULL, null=True, blank=True, related_name="answers")
+    question_snapshot = models.JSONField(default=dict, blank=True)
     response = models.TextField(blank=True)
     is_correct = models.BooleanField(default=False)
     awarded_points = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+
+    @property
+    def display_prompt(self):
+        return self.question_snapshot.get('prompt', self.question.prompt if self.question else 'Removed question')
+
+    @property
+    def display_points(self):
+        return self.question_snapshot.get('points', self.question.points if self.question else 0)
+
+    @property
+    def display_explanation(self):
+        return self.question_snapshot.get('explanation', self.question.explanation if self.question else '')
+
+
+class QuizGenerationJob(InstitutionOwnedModel):
+    quiz = models.ForeignKey(Quiz, on_delete=models.CASCADE, related_name='generation_jobs')
+    materials = models.ManyToManyField(Material)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    question_count = models.PositiveSmallIntegerField()
+    question_type = models.CharField(max_length=10, default='mixed')
+    status = models.CharField(max_length=12, default='queued', choices=[('queued', 'Queued'), ('generating', 'Generating questions'), ('ready', 'Ready for review'), ('failed', 'Failed')])
+    generated_count = models.PositiveSmallIntegerField(default=0)
+    error_message = models.TextField(blank=True)
+    generation_backend = models.CharField(max_length=50, blank=True)
+    first_question = models.ForeignKey(QuizQuestion, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [models.UniqueConstraint(fields=['quiz'], condition=models.Q(status__in=['queued', 'generating']), name='one_active_generation_per_quiz')]
 
 
 class LecturerPrompt(InstitutionOwnedModel):

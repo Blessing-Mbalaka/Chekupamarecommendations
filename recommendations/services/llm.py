@@ -1,4 +1,6 @@
 import math
+import json
+from django.conf import settings
 
 from . import gemini, ollama
 
@@ -62,6 +64,24 @@ def generate_chat_text(system_instruction: str, contents: list[str]) -> tuple[st
         if response:
             return response, "ollama"
     return "", "fallback"
+
+
+def generate_quiz_text(system_instruction, contents, *, json_schema, max_output_tokens=768):
+    """Use a separate structured-output budget; leave chat generation unchanged."""
+    if gemini.is_configured():
+        response = gemini.generate_text(system_instruction + '\nJSON schema: ' + json.dumps(json_schema), contents)
+        if response:
+            return response, 'gemini'
+    if ollama.is_available():
+        response = ollama.generate_text(
+            system_instruction, '\n'.join(contents),
+            model=getattr(settings, 'QUIZ_OLLAMA_MODEL', ollama.OLLAMA_TEXT_MODEL),
+            timeout_seconds=getattr(settings, 'QUIZ_GENERATION_TIMEOUT_SECONDS', 90),
+            json_schema=json_schema, max_output_tokens=max_output_tokens,
+        )
+        if response:
+            return response, 'ollama'
+    return '', 'unavailable'
 
 
 def generate_chat_text_stream(system_instruction: str, contents: list[str]):

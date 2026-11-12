@@ -159,7 +159,7 @@
                                 </div>
                                 <div class="recommendation-flip__actions">
                                     <a href="{% url 'learning:assessment_detail' assessment.pk %}">Start assessment <span aria-hidden="true">→</span></a>
-                                    <a href="{% url 'learning:quiz_list' %}">Open practice quizzes <span aria-hidden="true">→</span></a>
+                                    {% if quizzes_enabled %}<a href="{% url 'learning:quiz_list' %}">Open practice quizzes <span aria-hidden="true">→</span></a>{% endif %}
                                     <a href="{% url 'accounts:profile' %}">Review learning profile <span aria-hidden="true">→</span></a>
                                 </div>
                                 <button class="recommendation-flip__toggle recommendation-flip__toggle--back" type="button" data-flip-toggle aria-expanded="true">Back to summary <span aria-hidden="true">↻</span></button>
@@ -207,7 +207,7 @@
                                 <div class="recommendation-flip__actions">
                                     <a href="{% url 'learning:material_list' %}">Browse course materials <span aria-hidden="true">→</span></a>
                                     <a href="{% url 'chatbot:chat' %}">Ask the study assistant <span aria-hidden="true">→</span></a>
-                                    <a href="{% url 'learning:quiz_list' %}">Open practice quizzes <span aria-hidden="true">→</span></a>
+                                    {% if quizzes_enabled %}<a href="{% url 'learning:quiz_list' %}">Open practice quizzes <span aria-hidden="true">→</span></a>{% endif %}
                                 </div>
                                 <button class="recommendation-flip__toggle recommendation-flip__toggle--back" type="button" data-flip-toggle aria-expanded="true">Back to summary <span aria-hidden="true">↻</span></button>
                             </section>

@@ -3,10 +3,14 @@ from django.urls import path
 
 from . import manage_views as manage
 from .views import curation_portal_view, dashboard_view, health_view, home_view
+from .health_views import stack_readiness_view
 
 app_name = "core"
 
 urlpatterns = [
+    path('health/ready/', stack_readiness_view, name='stack_ready'),
+    path("manage/jobs/", login_required(manage.ingestion_jobs_view), name="manage_ingestion_jobs"),
+    path("manage/jobs/<int:pk>/retry/", login_required(manage.ingestion_retry_view), name="manage_ingestion_retry"),
     path("", home_view, name="home"),
     path("dashboard/", dashboard_view, name="dashboard"),
     path("ops/health/", health_view, name="health"),

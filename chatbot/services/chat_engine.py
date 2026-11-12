@@ -4,6 +4,7 @@ from hashlib import sha256
 from urllib.parse import urlparse
 
 from django.core.cache import cache
+from django.conf import settings
 
 from chatbot.models import ChatMessage
 from core.services.temp_functions.commonquestions import find_common_question
@@ -11,7 +12,12 @@ from ingestion.services.vector_store import retrieve_chunks
 from learning.models import Course, Material
 from learning.services.discovery import REPUTABLE_PROVIDER_NAMES, discover_curated_content, import_curated_results
 from recommendations.services.engine import store_recommendations
-from recommendations.services.llm import backend_status, generate_chat_text, generate_chat_text_stream
+from recommendations.services.llm import (
+    backend_status,
+    generate_chat_text,
+    generate_chat_text_stream,
+    refine_search_query,
+)
 from analytics_app.services.questions import classify_systems_question, record_relevant_question
 
 
@@ -61,15 +67,24 @@ def _material_payload(material: Material, *, number=None, score=0, role="source"
     }
 
 
-def _refresh_academic_discovery(query: str, *, course=None) -> dict:
+def _refresh_academic_discovery(query: str, *, course=None, student=None) -> dict:
     """Refresh reputable API suggestions without admitting metadata into RAG."""
 
-    cache_key = "chat-academic-discovery:" + sha256(query.strip().lower().encode("utf-8")).hexdigest()
+    if not getattr(settings, "CHAT_ACADEMIC_DISCOVERY_ENABLED", True):
+        return {"statuses": [], "material_ids": [], "search_query": query, "query_backend": "disabled"}
+
+    profile = getattr(student, "student_profile", None)
+    search_query, query_backend = refine_search_query(
+        query,
+        challenge_text=getattr(profile, "challenges", ""),
+    )
+    search_query = search_query or query
+    cache_key = "chat-academic-discovery:" + sha256(search_query.strip().lower().encode("utf-8")).hexdigest()
     payload = cache.get(scope_key() + cache_key)
     if payload is None:
         try:
             payload = discover_curated_content(
-                query,
+                search_query,
                 selected_providers=REPUTABLE_PROVIDER_NAMES,
                 limit_per_provider=5,
             )
@@ -77,6 +92,8 @@ def _refresh_academic_discovery(query: str, *, course=None) -> dict:
             return {
                 "statuses": [{"name": "Academic discovery", "status": "unavailable", "message": str(exc), "count": 0}],
                 "material_ids": [],
+                "search_query": search_query,
+                "query_backend": query_backend,
             }
         cache.set(scope_key() + cache_key, payload, timeout=15 * 60)
     materials = []
@@ -107,6 +124,8 @@ def _refresh_academic_discovery(query: str, *, course=None) -> dict:
             for item in payload.get("providers", [])
         ],
         "material_ids": [material.pk for material in materials],
+        "search_query": search_query,
+        "query_backend": query_backend,
     }
 
 
@@ -314,7 +333,7 @@ def _build_grounded_response(
     student=None,
     related_message: ChatMessage | None = None,
 ):
-    discovery = _refresh_academic_discovery(query, course=inferred_course)
+    discovery = _refresh_academic_discovery(query, course=inferred_course, student=student)
     provider_statuses = discovery["statuses"]
     discovered_material_ids = discovery["material_ids"]
     matches = _select_matches(query, ranked_matches)
@@ -334,6 +353,8 @@ def _build_grounded_response(
                     limit=max(2, len(discovered_material_ids)),
                 ),
                 "provider_statuses": provider_statuses,
+                "academic_search_query": discovery.get("search_query", query),
+                "academic_search_query_backend": discovery.get("query_backend", "fallback"),
                 "ollama_status": backend_status(include_models=False),
             },
         }
@@ -342,7 +363,7 @@ def _build_grounded_response(
     seen_material_ids = set()
     context_blocks = []
     sources = []
-    remaining_context_characters = 8000
+    remaining_context_characters = getattr(settings, "CHAT_CONTEXT_CHARACTER_LIMIT", 8000)
     grouped_matches: dict[int, list[dict]] = {}
     for match in matches:
         grouped_matches.setdefault(match["material"].pk, []).append(match)
@@ -442,6 +463,8 @@ def _build_grounded_response(
             "sources": sources,
             "external_suggestions": external_suggestions,
             "provider_statuses": provider_statuses,
+            "academic_search_query": discovery.get("search_query", query),
+            "academic_search_query_backend": discovery.get("query_backend", "fallback"),
             "ollama_status": backend_status(include_models=False),
         },
     }
@@ -568,7 +591,7 @@ def stream_bot_response(message: ChatMessage):
     record_relevant_question(message, classification, course=inferred_course)
 
     yield {"type": "status", "text": "Preparing the most relevant passages…"}
-    discovery = _refresh_academic_discovery(query, course=inferred_course)
+    discovery = _refresh_academic_discovery(query, course=inferred_course, student=message.session.student)
     provider_statuses = discovery["statuses"]
     discovered_material_ids = discovery["material_ids"]
     matches = _select_matches(query, ranked_matches)
@@ -589,6 +612,8 @@ def stream_bot_response(message: ChatMessage):
                         limit=max(2, len(discovered_material_ids)),
                     ),
                     "provider_statuses": provider_statuses,
+                    "academic_search_query": discovery.get("search_query", query),
+                    "academic_search_query_backend": discovery.get("query_backend", "fallback"),
                     "ollama_status": backend_status(include_models=False),
                 },
             },
@@ -599,7 +624,7 @@ def stream_bot_response(message: ChatMessage):
     seen_material_ids = set()
     context_blocks = []
     sources = []
-    remaining_context_characters = 8000
+    remaining_context_characters = getattr(settings, "CHAT_CONTEXT_CHARACTER_LIMIT", 8000)
     grouped_matches: dict[int, list[dict]] = {}
     for match in matches:
         grouped_matches.setdefault(match["material"].pk, []).append(match)
@@ -708,6 +733,8 @@ def stream_bot_response(message: ChatMessage):
                 "sources": sources,
                 "external_suggestions": external_suggestions,
                 "provider_statuses": provider_statuses,
+                "academic_search_query": discovery.get("search_query", query),
+                "academic_search_query_backend": discovery.get("query_backend", "fallback"),
                 "ollama_status": backend_status(include_models=False),
             },
         },

@@ -74,5 +74,5 @@ urlpatterns = [
 ]
 
 urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', protected_media),
+    re_path(r'^media/(?P<path>.*)$', protected_media, name='protected_media'),
 ]

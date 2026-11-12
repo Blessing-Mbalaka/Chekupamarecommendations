@@ -25,7 +25,7 @@
                 <a class="list-link" href="{{ material.get_absolute_url }}">
                     {{ material.analytics_label }} <span>{{ material.course.code }}</span>
                 </a>
-                {% if can_build_quiz %}<a class="library-quiz-action" href="{% url 'learning:quiz_builder' %}?material={{ material.pk }}">Make quiz</a>{% endif %}
+                {% if quizzes_enabled and can_build_quiz %}<a class="library-quiz-action" href="{% url 'learning:quiz_builder' %}?material={{ material.pk }}">Make quiz</a>{% endif %}
             </div>
             {% if material.discovered_topics %}<p class="muted">Topics: {{ material.discovered_topics|join:", " }}</p>{% endif %}
         {% empty %}

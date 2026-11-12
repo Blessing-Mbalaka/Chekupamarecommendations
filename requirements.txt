@@ -7,4 +7,5 @@ python-pptx>=1.0,<2
 serpapi>=0.1,<1
 whitenoise>=6,<7
 
-psycopg[binary]>=3.2,<4
+psycopg[binary,pool]>=3.2,<4
+django-storages[azure]>=1.14.6,<2

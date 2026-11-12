@@ -8,7 +8,10 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import UserRole
 from accounts.services.invitations import send_account_setup_email, send_module_allocation_email
-from ingestion.models import ContentChunk
+from ingestion.models import ContentChunk, IngestionJob
+from ingestion.services.jobs import enqueue_material, ACTIVE
+from django.db import transaction
+from django.http import JsonResponse
 from ingestion.services.vector_store import index_material, invalidate_retrieval_cache
 from learning.models import Course, Material
 
@@ -212,10 +215,16 @@ def material_manage_list_view(request):
     )
 
 
+@transaction.atomic
 def material_manage_edit_view(request, pk=None):
     _require_material_manager(request)
     courses = _manageable_courses(request.user)
     instance = get_object_or_404(_material_queryset(request.user, own_only=True), pk=pk) if pk else None
+    if instance:
+        Material.objects.select_for_update().get(pk=instance.pk)
+        if instance.ingestion_jobs.filter(status__in=ACTIVE).exists():
+            messages.info(request, "This material is processing. You can upload other materials while it finishes.")
+            return redirect("core:manage_ingestion_jobs")
     old_course_id = instance.course_id if instance else None
     form = ManagedMaterialForm(
         request.POST or None, request.FILES or None, instance=instance, courses=courses, prefix="material"
@@ -232,19 +241,9 @@ def material_manage_edit_view(request, pk=None):
         material.save()
         form.save_m2m()
         if material.file and (not instance or "file" in form.changed_data):
-            try:
-                chunks = index_material(material)
-            except Exception as exc:
-                messages.error(request, f"Saved {material.title}, but indexing failed: {exc}")
-            else:
-                if chunks:
-                    messages.success(request, f"Saved {material.title} and indexed {len(chunks)} chunks.")
-                else:
-                    messages.warning(
-                        request,
-                        f"Saved {material.title}, but no text could be extracted, so the chatbot cannot use it. "
-                        "Supported: PDF, DOCX, PPTX, TXT, MD, CSV, VTT, SRT (scanned PDFs and images are not).",
-                    )
+            enqueue_material(material, request.user)
+            messages.success(request, f"Saved {material.title}. Ingestion queued; you can upload more files now.")
+            return redirect("core:manage_ingestion_jobs")
         else:
             if instance and old_course_id != material.course_id:
                 for chunk in material.content_chunks.all():
@@ -272,15 +271,10 @@ def material_manage_delete_view(request, pk):
 def material_manage_reindex_view(request, pk):
     _require_material_manager(request)
     material = get_object_or_404(_material_queryset(request.user, own_only=True), pk=pk)
-    try:
-        chunks = index_material(material)
-        if chunks:
-            messages.success(request, f"Re-indexed {material.title}: {len(chunks)} chunks.")
-        else:
-            messages.warning(request, f"Re-indexed {material.title}, but no text could be extracted.")
-    except Exception as exc:
-        messages.error(request, f"Could not re-index {material.title}: {exc}")
-    return redirect("core:manage_material_chunks", pk=material.pk)
+    enqueue_material(material, request.user)
+    messages.success(request, f"Queued {material.title} for ingestion.")
+    return redirect("core:manage_ingestion_jobs")
+
 
 
 def material_chunks_view(request, pk):
@@ -305,3 +299,22 @@ def chunks_delete_view(request, pk):
         invalidate_retrieval_cache(material.course_id)
         messages.success(request, f"Deleted {deleted} chunk(s) from {material.title}.")
     return redirect("core:manage_material_chunks", pk=material.pk)
+
+
+def ingestion_jobs_view(request):
+    _require_material_manager(request)
+    jobs = IngestionJob.objects.filter(material__in=_material_queryset(request.user, own_only=True)).select_related("material", "material__course")
+    page = Paginator(jobs, 25).get_page(request.GET.get("page"))
+    if request.GET.get("format") == "json":
+        return JsonResponse({"jobs": [{"id": j.pk, "status": j.status, "label": j.get_status_display(), "chunks": j.chunk_count, "error": j.error_message} for j in page]})
+    return render(request, "manage/ingestion_jobs.html", {"page": page})
+
+
+@require_POST
+def ingestion_retry_view(request, pk):
+    _require_material_manager(request)
+    job = get_object_or_404(IngestionJob.objects.filter(material__in=_material_queryset(request.user, own_only=True)), pk=pk)
+    if job.status == "failed":
+        enqueue_material(job.material, request.user)
+        messages.success(request, "Retry queued.")
+    return redirect("core:manage_ingestion_jobs")

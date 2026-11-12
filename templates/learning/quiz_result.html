@@ -6,7 +6,7 @@
     {% for answer in attempt.answers.all %}
         <article class="quiz-question-row quiz-question-row--{% if answer.is_correct %}correct{% else %}incorrect{% endif %}">
             <span class="external-result-number">{{ forloop.counter }}</span>
-            <div><strong>{{ answer.question.prompt }}</strong><p>Your answer: {{ answer.response }}</p><p><strong>{% if answer.is_correct %}Correct{% else %}Review needed{% endif %}</strong> · {{ answer.awarded_points }}/{{ answer.question.points }}</p>{% if answer.question.explanation %}<p class="muted">{{ answer.question.explanation }}</p>{% endif %}</div>
+            <div><strong>{{ answer.display_prompt }}</strong><p>Your answer: {{ answer.response }}</p><p><strong>{% if answer.is_correct %}Correct{% else %}Review needed{% endif %}</strong> · {{ answer.awarded_points }}/{{ answer.display_points }}</p>{% if answer.display_explanation %}<p class="muted">{{ answer.display_explanation }}</p>{% endif %}</div>
         </article>
     {% endfor %}
     <a class="primary-button" href="{% url 'learning:quiz_list' %}">Back to quizzes</a>

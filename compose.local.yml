@@ -1,0 +1,118 @@
+x-app: &app
+  build: .
+  image: recommendation-engine:local
+  env_file: .env.docker
+  environment:
+    DJANGO_SETTINGS_MODULE: config.docker_local
+    DJANGO_DEBUG: "False"
+    DB_ENGINE: postgresql
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_NAME: recommendation_local
+    DB_USER: recommendation_local
+    DB_PASSWORD: local-development-only
+    DB_POOL_MAX_SIZE: "5"
+    MATERIAL_STORAGE: azure
+    AZURE_STORAGE_CONTAINER: materials-local
+    AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+    DJANGO_CACHE_LOCATION: /app/.cache/docker
+    GEMINI_API_KEY: ""
+    OLLAMA_FAST_TEXT_MODEL: tinyllama:latest
+    OLLAMA_TEXT_TIMEOUT_SECONDS: "90"
+    OLLAMA_EMBED_TIMEOUT_SECONDS: "30"
+    OLLAMA_TAGS_TIMEOUT_SECONDS: "3"
+    OLLAMA_NUM_PREDICT: "120"
+    OLLAMA_KEEP_ALIVE: "30s"
+    OPENBLAS_NUM_THREADS: "1"
+    OMP_NUM_THREADS: "1"
+  volumes:
+    - app_cache:/app/.cache/docker
+  read_only: true
+  tmpfs:
+    - /tmp:size=128m,mode=1777
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    azurite:
+      condition: service_healthy
+
+services:
+  init:
+    <<: *app
+    command: ["python", "manage.py", "init_local_stack"]
+    restart: "no"
+    mem_limit: 384m
+  web:
+    <<: *app
+    stop_grace_period: 130s
+    ports:
+      - "127.0.0.1:${DOCKER_WEB_PORT:-8001}:8000"
+    mem_limit: 512m
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      azurite:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready/', timeout=10)"]
+      interval: 15s
+      timeout: 12s
+      start_period: 30s
+      retries: 5
+  worker:
+    <<: *app
+    command: ["python", "manage.py", "run_ingestion_worker", "--poll=1"]
+    mem_limit: 512m
+    stop_grace_period: 180s
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      azurite:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "check_ingestion_worker"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --skipApiVersionCheck --disableTelemetry
+    environment:
+      NODE_OPTIONS: --max-old-space-size=128
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:10000:10000"
+    volumes:
+      - azurite_local:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:10000/devstoreaccount1?comp=list', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: recommendation_local
+      POSTGRES_USER: recommendation_local
+      POSTGRES_PASSWORD: local-development-only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres_local:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recommendation_local -d recommendation_local"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  app_cache:
+  postgres_local:
+  azurite_local:

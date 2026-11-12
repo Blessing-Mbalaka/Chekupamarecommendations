@@ -86,6 +86,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'analytics_app.context_processors.analytics_questionnaire',
+                'core.context_processors.feature_flags',
             ],
         },
     },
@@ -113,7 +114,9 @@ if os.getenv('DB_ENGINE') == 'postgresql':
         'PASSWORD': os.environ['DB_PASSWORD'],
         'HOST': os.getenv('DB_HOST', 'localhost'),
         'PORT': os.getenv('DB_PORT', '5432'),
-        'CONN_MAX_AGE': 60,
+        'CONN_MAX_AGE': 0,
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {'pool': {'min_size': 1, 'max_size': int(os.getenv('DB_POOL_MAX_SIZE', '5')), 'timeout': 10}, 'connect_timeout': 5},
     }
 
 
@@ -158,6 +161,32 @@ CSRF_FAILURE_VIEW = 'core.error_views.csrf_failure'
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# Only uploaded media changes backend; static assets remain local.
+MATERIAL_STORAGE = os.getenv('MATERIAL_STORAGE', 'filesystem').strip().lower()
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+if MATERIAL_STORAGE == 'azure':
+    _blob_connection = os.getenv('AZURE_STORAGE_CONNECTION_STRING', '').strip()
+    if not _blob_connection:
+        raise ImproperlyConfigured('AZURE_STORAGE_CONNECTION_STRING is required for Azure material storage.')
+    STORAGES['default'] = {
+        'BACKEND': 'institutions.blob_storage.PrivateMaterialAzureStorage',
+        'OPTIONS': {
+            'connection_string': _blob_connection,
+            'azure_container': os.getenv('AZURE_STORAGE_CONTAINER', 'materials'),
+            'overwrite_files': False,
+            'upload_max_conn': 1,
+            'max_memory_size': 512 * 1024,
+            'timeout': 20,
+            'client_options': {'connection_timeout': 5, 'read_timeout': 20, 'retry_total': 2,
+                               'max_single_get_size': 4 * 1024 * 1024, 'max_chunk_get_size': 4 * 1024 * 1024},
+        },
+    }
+elif MATERIAL_STORAGE != 'filesystem':
+    raise ImproperlyConfigured('MATERIAL_STORAGE must be filesystem or azure.')
+
 CACHE_BACKEND = os.getenv('DJANGO_CACHE_BACKEND', 'django.core.cache.backends.filebased.FileBasedCache')
 if CACHE_BACKEND == 'django.core.cache.backends.locmem.LocMemCache':
     CACHE_LOCATION = os.getenv('DJANGO_CACHE_LOCATION', 'recommendation-engine-cache')
@@ -182,6 +211,9 @@ LOGIN_URL = 'login'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Quizzes are temporarily withdrawn from all application and admin users.
+QUIZZES_ENABLED = False
+
 # The app remains non-frameable by default. The PDF proxy opts into SAMEORIGIN
 # narrowly at view level for inline course-document previews.
 X_FRAME_OPTIONS = 'DENY'
@@ -189,6 +221,10 @@ X_FRAME_OPTIONS = 'DENY'
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 GEMINI_TEXT_MODEL = os.getenv('GEMINI_TEXT_MODEL', 'gemini-3.6-flash')
 GEMINI_EMBED_MODEL = os.getenv('GEMINI_EMBED_MODEL', 'gemini-embedding-2')
+INGESTION_REQUIRE_EMBEDDINGS = os.getenv('INGESTION_REQUIRE_EMBEDDINGS', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
+QUIZ_OLLAMA_MODEL = os.getenv('QUIZ_OLLAMA_MODEL', os.getenv('OLLAMA_TEXT_MODEL', 'tinyllama:latest'))
+QUIZ_CONTEXT_CHARACTERS = int(os.getenv('QUIZ_CONTEXT_CHARACTERS', '1800'))
+QUIZ_GENERATION_TIMEOUT_SECONDS = int(os.getenv('QUIZ_GENERATION_TIMEOUT_SECONDS', '90'))
 
 # Transactional account invitations. Secrets stay in the process environment;
 # invitation messages contain only Django's signed, time-limited reset link.

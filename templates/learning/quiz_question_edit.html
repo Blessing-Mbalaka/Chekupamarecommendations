@@ -3,7 +3,8 @@
 {% block content %}
 <section class="panel">
     <p class="eyebrow">{{ quiz.title }}</p><h2>Edit question</h2>
-    {% if question.is_ai_generated %}<div class="grounding-notice"><strong>AI draft from {{ question.generation_backend }}</strong><br>Every field below has been pre-populated. Check the prompt, answer options, correct answer, explanation, points, and source. Saving marks it as human reviewed.</div>{% endif %}
+    {% if question.source_material %}<p><a href="{{ question.source_material.get_absolute_url }}" target="_blank" rel="noopener noreferrer">Open source material for review</a></p>{% endif %}
+    {% if question.is_ai_generated %}<div class="grounding-notice"><strong>AI-assisted question</strong><br>Check the prompt, answer options, correct answer, explanation, points, and source against the material. Saving marks it as human reviewed. Changes keep the quiz in draft until you publish it again.</div>{% elif question.generation_backend == 'deterministic-fallback' %}<div class="grounding-notice"><strong>Source-based short-answer draft</strong><br>This template was made from an indexed passage. Review its question and marking keywords before publication.</div>{% endif %}
     <form method="post" class="form-panel">{% csrf_token %}{{ form.as_p }}<div class="button-row"><button class="primary-button" type="submit">Save question</button><a class="ghost-button" href="{% url 'learning:quiz_builder_detail' quiz.pk %}">Cancel</a></div></form>
 </section>
 {% endblock %}

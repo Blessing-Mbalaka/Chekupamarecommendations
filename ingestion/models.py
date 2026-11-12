@@ -145,3 +145,27 @@ class ContentChunk(InstitutionOwnedModel):
         unique_together = ("material", "ordinal")
 
 # Create your models here.
+
+
+class IngestionJob(InstitutionOwnedModel):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        EXTRACTING = "extracting", "Extracting text"
+        CHUNKING = "chunking", "Creating chunks"
+        EMBEDDING = "embedding", "Generating embeddings"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    material = models.ForeignKey(Material, on_delete=models.CASCADE, related_name="ingestion_jobs")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
+    error_message = models.TextField(blank=True)
+    chunk_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["material"], condition=models.Q(status__in=["queued", "extracting", "chunking", "embedding"]), name="one_active_ingestion_per_material")]
+        indexes = [models.Index(fields=["status", "created_at"])]

@@ -1,0 +1,4 @@
+# Ephemeral test container only: tests create temporary files under /app.
+services:
+  web:
+    read_only: false

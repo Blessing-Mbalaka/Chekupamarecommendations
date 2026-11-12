@@ -8,7 +8,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import UserRole
-from ingestion.models import ContentChunk
+from ingestion.models import ContentChunk, IngestionJob
+from ingestion.services.jobs import claim_job, process_job
 from learning.models import Course, Material
 
 User = get_user_model()
@@ -285,6 +286,9 @@ class ManagementTests(TestCase):
         material = Material.objects.get(title="Lecture 1")
         self.assertEqual(material.course, self.sys)
         self.assertEqual(material.uploaded_by, self.lecturer)
+        self.assertEqual(material.content_chunks.count(), 0)
+        self.assertEqual(material.ingestion_jobs.get().status, "queued")
+        process_job(claim_job())
         self.assertGreater(material.content_chunks.count(), 0)
 
     def test_upload_with_no_extractable_text_warns(self):
@@ -300,7 +304,9 @@ class ManagementTests(TestCase):
             follow=True,
         )
         self.assertTrue(Material.objects.filter(title="Scanned").exists())
-        self.assertContains(response, "no text could be extracted")
+        self.assertContains(response, "Queued")
+        process_job(claim_job())
+        self.assertEqual(IngestionJob.objects.get(material__title="Scanned").status, "failed")
 
     def test_delete_selected_chunks_only_affects_that_material(self):
         self.client.force_login(self.lecturer)
@@ -318,3 +324,46 @@ class ManagementTests(TestCase):
         self.client.post(reverse("core:manage_material_delete", args=[self.phy_material.pk]))
         self.assertFalse(Material.objects.filter(pk=self.phy_material.pk).exists())
         self.assertFalse(ContentChunk.objects.filter(material_id=self.phy_material.pk).exists())
+
+
+class BackgroundIngestionTests(TestCase):
+    setUp = ManagementTests.setUp
+    def test_duplicate_enqueue_and_retry_replace_chunks(self):
+        from ingestion.services.jobs import enqueue_material
+        material = self.sys_material
+        material.semantic_text = "Feedback loops regulate systems and maintain equilibrium. " * 40
+        material.save()
+        first = enqueue_material(material, self.lecturer)
+        self.assertEqual(first.pk, enqueue_material(material, self.lecturer).pk)
+        job = claim_job()
+        self.assertIsNone(claim_job())
+        process_job(job)
+        first.refresh_from_db()
+        self.assertEqual(first.status, "ready")
+        from ingestion.services.vector_store import retrieve_chunks
+        material.is_validated = True
+        material.save()
+        results = retrieve_chunks("feedback loops equilibrium", course=self.sys, use_semantic=False)
+        self.assertEqual(results[0]["material"].pk, material.pk)
+        count = material.content_chunks.count()
+        enqueue_material(material, self.lecturer)
+        process_job(claim_job())
+        self.assertEqual(material.content_chunks.count(), count)
+
+    def test_jobs_are_private_and_students_denied(self):
+        from ingestion.services.jobs import enqueue_material
+        enqueue_material(self.phy_material, self.admin)
+        self.client.force_login(self.lecturer)
+        response = self.client.get(reverse("core:manage_ingestion_jobs") + "?format=json")
+        self.assertEqual(response.json()["jobs"], [])
+        self.client.force_login(self.student)
+        self.assertEqual(self.client.get(reverse("core:manage_ingestion_jobs")).status_code, 403)
+
+    def test_processing_material_cannot_be_edited(self):
+        from ingestion.services.jobs import enqueue_material
+        enqueue_material(self.sys_material, self.lecturer)
+        self.client.force_login(self.lecturer)
+        response = self.client.post(reverse("core:manage_material_edit", args=[self.sys_material.pk]), {"material-title": "Changed"})
+        self.assertRedirects(response, reverse("core:manage_ingestion_jobs"))
+        self.sys_material.refresh_from_db()
+        self.assertEqual(self.sys_material.title, "Sys notes")

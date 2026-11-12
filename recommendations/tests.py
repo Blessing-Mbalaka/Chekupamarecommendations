@@ -2,7 +2,7 @@ from django.test import TestCase
 
 from accounts.models import StudentProfile, User
 from learning.models import Course, Material, Topic
-from recommendations.services.engine import recommend_for_student
+from recommendations.services.engine import rank_materials, recommend_for_student
 
 
 class RecommendationEngineTests(TestCase):
@@ -46,5 +46,41 @@ class RecommendationEngineTests(TestCase):
         )
 
         self.assertEqual(recommendations[0], self.matching)
+
+    def test_rank_details_are_auditable(self):
+        ranked = rank_materials(
+            [self.matching, self.other],
+            profile_text="limits derivatives",
+            use_semantic=False,
+            limit=2,
+        )
+
+        self.assertEqual(ranked[0].material, self.matching)
+        self.assertGreater(ranked[0].score, 0)
+        self.assertTrue(any("BM25" in reason for reason in ranked[0].reasons))
+
+    def test_mmr_can_prefer_a_less_redundant_second_item(self):
+        duplicate = Material.objects.create(
+            course=self.course,
+            title="Limits and Derivatives Revision Guide",
+            description="Limits and derivatives practice guide.",
+            is_validated=True,
+        )
+        diverse = Material.objects.create(
+            course=self.course,
+            title="Calculus Applications",
+            description="Calculus limits used in motion and optimization.",
+            is_validated=True,
+        )
+
+        ranked = rank_materials(
+            [self.matching, duplicate, diverse],
+            profile_text="calculus limits derivatives applications",
+            use_semantic=False,
+            diversity_lambda=0.55,
+            limit=2,
+        )
+
+        self.assertIn(diverse, [item.material for item in ranked])
 
 # Create your tests here.

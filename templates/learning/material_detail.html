@@ -31,7 +31,7 @@
             <a class="secondary-button" href="{{ material.effective_source_url }}" target="_blank" rel="noreferrer">Open original source</a>
         {% endif %}
         <a class="ghost-button" href="{% url 'chatbot:chat' %}">Ask chatbot about this</a>
-        {% if can_build_quiz %}
+        {% if quizzes_enabled and can_build_quiz %}
             <a class="primary-button" href="{% url 'learning:quiz_builder' %}?material={{ material.pk }}">Make a quiz from this</a>
         {% endif %}
         {% if can_fetch_transcript %}

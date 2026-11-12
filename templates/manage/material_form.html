@@ -6,14 +6,15 @@
 <section class="panel">
     <p class="eyebrow">Course content</p>
     <h2>{% if material %}Edit {{ material.title }}{% else %}Upload material{% endif %}</h2>
-    <p class="muted">You can only choose courses you are responsible for. Uploading a new file re-indexes it.</p>
-    <form method="post" enctype="multipart/form-data">
+    <p class="muted">You can only choose courses you are responsible for. Files are ingested in the background after saving. You can continue uploading while earlier files process.</p>
+    <form method="post" enctype="multipart/form-data" id="upload-form">
         {% csrf_token %}
         {{ form.as_p }}
         <div class="button-row">
             <button type="submit" class="primary-button">Save</button>
             <a class="ghost-button" href="{% url 'core:manage_materials' %}">Cancel</a>
         </div>
-    </form>
+    <p id="upload-status" role="status"></p></form>
+<script>document.getElementById("upload-form").addEventListener("submit", () => { document.getElementById("upload-status").textContent = "Uploading material… Ingestion will continue in the background."; document.querySelector("button[type=submit]").disabled = true; });</script>
 </section>
 {% endblock %}

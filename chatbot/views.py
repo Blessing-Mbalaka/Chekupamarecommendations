@@ -1,7 +1,9 @@
 import json
 
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth import get_user_model
 from django.http import JsonResponse, StreamingHttpResponse
+from django.db import transaction
 from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_POST
@@ -65,10 +67,14 @@ def _module_guidance(user, courses, session):
     return ""
 
 
+@transaction.atomic
 def _resolve_session(request):
     """Return (session, courses). Session is None when a course must be chosen first."""
 
     user = request.user
+    # Serialize the short find/create step for this actor, including first-open
+    # requests from multiple tabs. Release before any model generation starts.
+    get_user_model()._base_manager.select_for_update().get(pk=user.pk)
     courses = list(_available_courses(user).order_by("title"))
     requested = request.POST.get("course") or request.GET.get("course")
     course = None

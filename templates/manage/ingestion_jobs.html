@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Background ingestion jobs{% endblock %}
+{% block content %}
+<section class="panel">
+<h2>Background ingestion jobs</h2>
+<p>Materials process in the background. You can leave this page or add more files. Status updates every three seconds.</p>
+<div class="button-row"><a class="primary-button" href="{% url 'core:manage_material_new' %}">Upload more material</a><a class="ghost-button" href="{% url 'core:manage_materials' %}">Manage materials</a></div>
+<p id="connection-state" role="status"></p>
+{% for job in page %}
+<article class="panel" data-job="{{ job.pk }}">
+<h3>{{ job.material.title }}</h3><p>{{ job.material.course.code }} · {{ job.created_at }}</p>
+<p data-status role="status">{{ job.get_status_display }}</p>
+<progress max="100" value="0" aria-label="Ingestion stage"></progress>
+<p data-chunks>{{ job.chunk_count }} chunks</p><p data-error>{{ job.error_message }}</p>
+<a href="{% url 'core:manage_material_chunks' job.material_id %}">View semantic chunks</a>
+<form data-retry method="post" action="{% url 'core:manage_ingestion_retry' job.pk %}" {% if job.status != 'failed' %}hidden{% endif %}>{% csrf_token %}<button class="secondary-button">Retry ingestion</button></form>
+</article>
+{% empty %}<p>No ingestion jobs yet.</p>{% endfor %}
+{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+{% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+</section>
+<script>
+(() => {
+const stages = {queued: 0, extracting: 20, chunking: 45, embedding: 65, ready: 100, failed: 0};
+async function refresh() {
+try {
+const url = new URL(window.location); url.searchParams.set('format', 'json');
+const response = await fetch(url, {headers: {'Accept': 'application/json'}});
+if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error();
+const data = await response.json();
+for (const job of data.jobs) {
+const row = document.querySelector(`[data-job="${job.id}"]`); if (!row) continue;
+row.querySelector('[data-status]').textContent = job.label;
+row.querySelector('progress').value = stages[job.status] || 0;
+row.querySelector('[data-chunks]').textContent = `${job.chunks} chunks`;
+row.querySelector('[data-error]').textContent = job.error;
+row.querySelector('[data-retry]').hidden = job.status !== 'failed';
+}
+document.getElementById('connection-state').textContent = '';
+} catch { document.getElementById('connection-state').textContent = 'Status updates unavailable. Reconnecting…'; }
+setTimeout(refresh, 3000);
+}
+refresh();
+})();
+</script>
+{% endblock %}

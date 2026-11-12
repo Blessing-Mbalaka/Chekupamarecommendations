@@ -1,0 +1,86 @@
+name: recommendation
+
+x-app: &app
+  build: .
+  image: recommendation-engine:vps
+  env_file: .env.vps
+  environment:
+    DJANGO_SETTINGS_MODULE: config.vps
+    DB_ENGINE: postgresql
+    MATERIAL_STORAGE: azure
+    AZURE_STORAGE_CONTAINER: recommendation-materials
+    AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://recommendation-azurite:10000/devstoreaccount1;"
+    DJANGO_CACHE_LOCATION: /app/.cache/docker
+    OPENBLAS_NUM_THREADS: "1"
+    OMP_NUM_THREADS: "1"
+  volumes:
+    - app_cache:/app/.cache/docker
+  networks: [existing]
+  read_only: true
+  tmpfs:
+    - /tmp:size=128m,mode=1777
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  recommendation-init:
+    <<: *app
+    command: ["python", "manage.py", "init_local_stack"]
+    restart: "no"
+    mem_limit: 384m
+    depends_on:
+      recommendation-azurite:
+        condition: service_healthy
+  recommendation-web:
+    <<: *app
+    ports:
+      - "127.0.0.1:${DOCKER_WEB_PORT:-8002}:8000"
+    mem_limit: 512m
+    stop_grace_period: 130s
+    depends_on:
+      recommendation-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready/', timeout=10)"]
+      interval: 15s
+      timeout: 12s
+      start_period: 30s
+      retries: 5
+  recommendation-worker:
+    <<: *app
+    command: ["python", "manage.py", "run_ingestion_worker", "--poll=1"]
+    mem_limit: 512m
+    stop_grace_period: 180s
+    depends_on:
+      recommendation-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "check_ingestion_worker"]
+      interval: 30s
+      timeout: 15s
+      start_period: 30s
+      retries: 3
+  recommendation-azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    command: azurite-blob --blobHost 0.0.0.0 --location /data --skipApiVersionCheck --disableTelemetry
+    environment:
+      NODE_OPTIONS: --max-old-space-size=128
+    mem_limit: 256m
+    restart: unless-stopped
+    networks: [existing]
+    volumes:
+      - azurite_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:10000/devstoreaccount1?comp=list', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+networks:
+  existing:
+    external: true
+    name: coffee-n-chill-production_default
+volumes:
+  app_cache:
+  azurite_data:

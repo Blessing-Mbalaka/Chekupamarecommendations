@@ -17,6 +17,42 @@
     <a href="?mode=manual" class="{% if mode == 'manual' %}quiz-mode-switch--active{% endif %}">Manual mode</a>
 </nav>
 
+<section class="panel" id="generation-progress" aria-live="polite">
+    <h3>Question generation</h3>
+    {% for job in generation_jobs %}
+        <p>{{ job.created_at }} · {{ job.get_status_display }} · {{ job.generated_count }}/{{ job.question_count }}</p>
+        {% if job.error_message %}<p>{{ job.error_message }}</p>{% endif %}
+    {% empty %}<p>Queued questions appear here. You can continue using the app while they generate.</p>{% endfor %}
+    <p id="generation-live-status" role="status"></p>
+    <progress id="generation-live-progress" max="1" value="0" hidden aria-label="Questions generated"></progress>
+    <a id="generation-review-link" class="primary-button" hidden>Review generated questions</a>
+</section>
+<script>
+(() => {
+    async function refreshGeneration() {
+        let active = false;
+        try {
+            const response = await fetch("{% url 'learning:quiz_generation_status' quiz.pk %}", {headers: {'Accept': 'application/json'}});
+            if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw Error();
+            const {job} = await response.json();
+            if (!job) return;
+            const status = document.getElementById('generation-live-status');
+            status.textContent = `${job.label}: ${job.generated}/${job.requested}. ${job.error || ''}`;
+            if (job.source_based) status.textContent += ' These are source-based short-answer templates; review the questions and marking keywords carefully.';
+            const progress = document.getElementById('generation-live-progress');
+            progress.hidden = false; progress.max = job.requested; progress.value = job.generated;
+            const review = document.getElementById('generation-review-link');
+            review.hidden = !job.review_url; review.href = job.review_url;
+            active = ['queued', 'generating'].includes(job.status);
+        } catch {
+            document.getElementById('generation-live-status').textContent = 'Progress updates unavailable. Reconnecting…'; active = true;
+        }
+        if (active) setTimeout(refreshGeneration, 3000);
+    }
+    refreshGeneration();
+})();
+</script>
+
 <section class="quiz-builder-grid">
     <details class="panel" open>
         <summary><strong>Quiz settings</strong></summary>
@@ -30,11 +66,11 @@
         <article class="panel quiz-mode-panel">
             <p class="eyebrow">AI-assisted mode</p>
             <h3>Generate pre-filled question forms</h3>
-            <p class="muted">Select indexed material and a question style. The LLM fills the prompt, answers, explanation, points, and source. The first draft then opens as an editable form for human review.</p>
+            <p class="muted">Select indexed material and a question style. Drafts generate in the background with suggested answers, explanations, and sources. Review the wording, marking keywords, and points before publishing.</p>
             <form method="post" class="form-panel">
                 {% csrf_token %}<input type="hidden" name="action" value="generate_questions">
                 {{ generation_form.as_p }}
-                <button class="secondary-button" type="submit">Generate and review drafts</button>
+                <button class="secondary-button" type="submit">Generate drafts in background</button>
             </form>
         </article>
     {% else %}
@@ -60,7 +96,7 @@
                 <div>
                     <div class="source-title-row">
                         <strong>{{ question.prompt }}</strong>
-                        {% if question.is_ai_generated %}<span class="origin-badge origin-badge--external">AI · {{ question.generation_backend }}</span>{% endif %}
+                        {% if question.is_ai_generated %}<span class="origin-badge origin-badge--external">AI-assisted</span>{% elif question.generation_backend == 'deterministic-fallback' %}<span class="origin-badge">Source-based draft</span>{% endif %}
                         <span class="provider-badge provider-badge--{% if question.is_reviewed %}ok{% else %}manual_only{% endif %}">{% if question.is_reviewed %}Human reviewed{% else %}Review required{% endif %}</span>
                     </div>
                     <p class="muted">{{ question.get_question_type_display }} · {{ question.points }} point{{ question.points|pluralize }}{% if question.source_material %} · {{ question.source_material.title }}{% endif %}</p>

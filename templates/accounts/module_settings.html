@@ -8,7 +8,7 @@
         <div><p class="eyebrow">{% if is_welcome %}Welcome to your learning space{% else %}Settings{% endif %}</p><h1>{% if is_welcome %}Choose your modules{% else %}Your modules{% endif %}</h1></div>
         <span class="module-settings-step">{% if is_welcome %}One quick step{% else %}Learning preferences{% endif %}</span>
     </header>
-    <p class="module-settings-intro">Select every module you are taking. Your materials, quizzes, recommendations, and chat conversations will stay organized by module.</p>
+    <p class="module-settings-intro">Select every module you are taking. Your materials, recommendations, and chat conversations will stay organized by module.</p>
 
     {% if has_available_modules %}
         <form method="post" class="module-settings-form" data-wait-for-analytics>

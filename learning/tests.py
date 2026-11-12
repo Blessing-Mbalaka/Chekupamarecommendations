@@ -14,7 +14,7 @@ from learning.forms_curation import MaterialUploadForm
 from learning.models import AssessmentQuestion, BaselineAssessment, Course, Material, Quiz, QuizQuestion, Topic
 from learning.services.assessment import grade_assessment
 from learning.services.discovery import import_curated_results
-from learning.services.quizzes import generate_quiz_questions, parse_quiz_json, validate_quiz_json
+from learning.services.quizzes import generate_quiz_questions, parse_quiz_json, validate_quiz_json, quiz_revision
 
 
 class AssessmentServiceTests(TestCase):
@@ -591,11 +591,12 @@ class QuizBuilderTests(TestCase):
             options=["Reinforcing", "Balancing"],
             correct_answer="Reinforcing",
             points=2,
+            is_reviewed=True,
         )
         self.client.login(username="quizstudent", password="password123")
         response = self.client.post(
             reverse("learning:quiz_take", args=[self.quiz.pk]),
-            {f"question_{question.pk}": "Reinforcing"},
+            {f"question_{question.pk}": "Reinforcing", 'revision': quiz_revision([question])},
             follow=True,
         )
         self.assertContains(response, "100.0%")

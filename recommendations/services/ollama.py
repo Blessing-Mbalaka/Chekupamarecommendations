@@ -17,6 +17,7 @@ OLLAMA_TOP_P = float(os.getenv("OLLAMA_TOP_P", "0.9"))
 OLLAMA_TOP_K = int(os.getenv("OLLAMA_TOP_K", "3"))
 OLLAMA_REPEAT_PENALTY = float(os.getenv("OLLAMA_REPEAT_PENALTY", "1.1"))
 OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "300"))
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
 MODEL_CACHE = {"models": [], "fetched_at": 0.0}
 
 
@@ -65,7 +66,7 @@ def _generation_options() -> dict:
     }
 
 
-def generate_text(system_instruction: str, prompt: str, *, model: str | None = None, timeout_seconds: float | None = None) -> str:
+def generate_text(system_instruction: str, prompt: str, *, model: str | None = None, timeout_seconds: float | None = None, json_schema=None, max_output_tokens=None) -> str:
     if not is_available():
         return ""
     payload = {
@@ -73,9 +74,14 @@ def generate_text(system_instruction: str, prompt: str, *, model: str | None = N
         "system": system_instruction,
         "prompt": prompt,
         "stream": False,
-        "keep_alive": "30m",
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": _generation_options(),
     }
+    if json_schema is not None:
+        payload['format'] = json_schema
+        payload['options']['num_ctx'] = 2048
+    if max_output_tokens is not None:
+        payload['options']['num_predict'] = max_output_tokens
     try:
         data = _post_json(f"{OLLAMA_BASE_URL}/generate", payload, timeout_seconds or OLLAMA_TEXT_TIMEOUT)
     except (error.URLError, TimeoutError, ValueError):
@@ -95,7 +101,7 @@ def generate_text_stream(
         "system": system_instruction,
         "prompt": prompt,
         "stream": True,
-        "keep_alive": "30m",
+        "keep_alive": OLLAMA_KEEP_ALIVE,
         "options": _generation_options(),
     }
     req = request.Request(

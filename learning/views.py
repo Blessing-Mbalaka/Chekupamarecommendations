@@ -1,10 +1,11 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
+from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_POST
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseForbidden
+from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from urllib import parse, request as urllib_request
@@ -21,10 +22,12 @@ from .forms import (
     QuizSubmissionForm,
 )
 from .models import BaselineAssessment, Material, Quiz, QuizAttempt, QuizQuestion
+from .services.quiz_jobs import enqueue_quiz, ACTIVE as ACTIVE_QUIZ_JOBS
 from .services.assessment import grade_assessment
-from .services.quizzes import generate_quiz_questions, grade_quiz
+from .services.quizzes import grade_quiz
 from ingestion.services.providers import OPENALEX_API_KEY, OPENALEX_CONTENT_BASE_URL, OPENALEX_EMAIL
 from ingestion.services.youtube_research import YouTubeResearchError, store_material_serpapi_transcript
+from institutions.file_responses import material_file_response
 
 
 def _safe_fallback_url(raw_url: str, work_id: str) -> str:
@@ -164,14 +167,7 @@ def material_file_preview_view(request, pk):
     material = get_object_or_404(Material, pk=pk, is_validated=True)
     if not material.file or not material.file.name.lower().endswith(".pdf"):
         raise Http404("No previewable PDF is stored for this material.")
-    response = FileResponse(
-        material.file.open("rb"),
-        content_type="application/pdf",
-        as_attachment=False,
-        filename=material.file.name.rsplit("/", 1)[-1],
-    )
-    response["Content-Security-Policy"] = "frame-ancestors 'self'"
-    return response
+    return material_file_response(material)
 
 
 @login_required
@@ -221,7 +217,7 @@ def quiz_list_view(request):
         quizzes = Quiz.objects.filter(course__in=_manageable_courses(request.user)).select_related("course")
     else:
         enrolled_ids = request.user.courses_enrolled.values_list("pk", flat=True)
-        quizzes = Quiz.objects.filter(is_published=True, course_id__in=enrolled_ids).select_related("course")
+        quizzes = Quiz.objects.filter(is_published=True, course_id__in=enrolled_ids, questions__isnull=False).exclude(questions__is_reviewed=False).select_related("course").distinct()
     return render(request, "learning/quiz_list.html", {"quizzes": quizzes, "can_build": _can_build_quizzes(request.user)})
 
 
@@ -264,8 +260,9 @@ def quiz_builder_view(request):
 
 
 @login_required
+@transaction.atomic
 def quiz_builder_detail_view(request, pk):
-    quiz = get_object_or_404(Quiz.objects.select_related("course"), pk=pk)
+    quiz = get_object_or_404(Quiz.objects.select_for_update(of=('self',)).select_related("course"), pk=pk)
     if not _can_manage_quiz(request.user, quiz):
         return HttpResponseForbidden("You cannot edit this quiz.")
     quiz_form = QuizForm(instance=quiz, prefix="quiz")
@@ -282,6 +279,9 @@ def quiz_builder_detail_view(request, pk):
     )
     if request.method == "POST":
         action = request.POST.get("action")
+        if quiz.generation_jobs.filter(status__in=ACTIVE_QUIZ_JOBS).exists():
+            messages.info(request, 'Questions are generating in the background. Wait for completion before editing or publishing this quiz.')
+            return redirect('learning:quiz_builder_detail', pk=quiz.pk)
         if action == "update_quiz":
             quiz_form = QuizForm(request.POST, instance=quiz, prefix="quiz")
             quiz_form.fields["course"].queryset = _manageable_courses(request.user)
@@ -301,27 +301,22 @@ def quiz_builder_detail_view(request, pk):
                 question = question_form.save(commit=False)
                 question.is_reviewed = True
                 question.save()
+                quiz.is_published = False
+                quiz.save(update_fields=['is_published', 'updated_at'])
                 messages.success(request, "Question added.")
                 return redirect(reverse("learning:quiz_builder_detail", args=[quiz.pk]) + "?mode=manual")
         elif action == "generate_questions":
             generation_form = QuizGenerationForm(request.POST, quiz=quiz, prefix="generate")
             if generation_form.is_valid():
-                created, backend = generate_quiz_questions(
-                    quiz,
-                    generation_form.cleaned_data["materials"],
-                    count=generation_form.cleaned_data["question_count"],
-                    question_type=generation_form.cleaned_data["question_type"],
-                )
-                if created:
-                    messages.success(
-                        request,
-                        f"Created {len(created)} AI draft question(s) using {backend}. Review this draft, edit any field, then save it.",
-                    )
-                    return redirect("learning:quiz_question_edit", pk=quiz.pk, question_pk=created[0].pk)
-                messages.error(request, "No usable question drafts were produced from the selected material.")
+                enqueue_quiz(quiz, generation_form.cleaned_data['materials'], request.user,
+                             generation_form.cleaned_data['question_count'], generation_form.cleaned_data['question_type'])
+                messages.success(request, 'Question generation queued. You can leave this page while it runs. The quiz stays in draft until the questions are reviewed and you publish it.')
+                return redirect('learning:quiz_builder_detail', pk=quiz.pk)
         elif action == "delete_question":
             question = get_object_or_404(quiz.questions, pk=request.POST.get("question_id"))
             question.delete()
+            quiz.is_published = False
+            quiz.save(update_fields=['is_published', 'updated_at'])
             messages.success(request, "Question removed.")
             return redirect("learning:quiz_builder_detail", pk=quiz.pk)
     return render(
@@ -334,39 +329,64 @@ def quiz_builder_detail_view(request, pk):
             "generation_form": generation_form,
             "mode": mode,
             "selected_material": selected_material,
+            'generation_jobs': quiz.generation_jobs.select_related('first_question')[:5],
         },
     )
 
 
 @login_required
+@transaction.atomic
 def quiz_question_edit_view(request, pk, question_pk):
-    quiz = get_object_or_404(Quiz, pk=pk)
+    quiz = get_object_or_404(Quiz.objects.select_for_update(), pk=pk)
     if not _can_manage_quiz(request.user, quiz):
         return HttpResponseForbidden("You cannot edit this quiz.")
+    if quiz.generation_jobs.filter(status__in=ACTIVE_QUIZ_JOBS).exists() and request.method == 'POST':
+        messages.info(request, 'Wait for background generation to finish before editing this quiz.')
+        return redirect('learning:quiz_builder_detail', pk=quiz.pk)
     question = get_object_or_404(QuizQuestion, pk=question_pk, quiz=quiz)
     form = QuizQuestionForm(request.POST or None, instance=question, quiz=quiz)
     if request.method == "POST" and form.is_valid():
         edited = form.save(commit=False)
         edited.is_reviewed = True
         edited.save()
+        quiz.is_published = False
+        quiz.save(update_fields=['is_published', 'updated_at'])
         messages.success(request, "Question reviewed and saved. It is now ready for publication.")
         return redirect("learning:quiz_builder_detail", pk=quiz.pk)
     return render(request, "learning/quiz_question_edit.html", {"quiz": quiz, "question": question, "form": form})
 
 
 @login_required
+@transaction.atomic
 def quiz_take_view(request, pk):
-    quiz = get_object_or_404(Quiz.objects.select_related("course").prefetch_related("questions"), pk=pk)
+    quiz = get_object_or_404(Quiz.objects.select_for_update(of=('self',)).select_related("course").prefetch_related("questions"), pk=pk)
     if not quiz.is_published and not _can_manage_quiz(request.user, quiz):
         raise Http404("Quiz not available.")
     if request.user.role == "student" and not quiz.course.students.filter(pk=request.user.pk).exists():
         return HttpResponseForbidden("This quiz is not assigned to one of your courses.")
     questions = list(quiz.questions.all())
+    if not _can_manage_quiz(request.user, quiz) and (not questions or any(not question.is_reviewed for question in questions)):
+        raise Http404('This quiz is not ready for students.')
     form = QuizSubmissionForm(request.POST or None, questions=questions)
-    if request.method == "POST" and form.is_valid():
+    if request.method == "POST" and questions and form.is_valid():
         attempt = grade_quiz(quiz, request.user, form.cleaned_data)
         return redirect("learning:quiz_result", attempt_pk=attempt.pk)
     return render(request, "learning/quiz_take.html", {"quiz": quiz, "form": form, "questions": questions})
+
+
+@login_required
+def quiz_generation_status_view(request, pk):
+    quiz = get_object_or_404(Quiz, pk=pk)
+    if not _can_manage_quiz(request.user, quiz):
+        return HttpResponseForbidden('Only module teaching staff can see generation progress.')
+    job = quiz.generation_jobs.order_by('-pk').first()
+    return JsonResponse({'job': None if job is None else {
+        'id': job.pk, 'status': job.status, 'label': job.get_status_display(),
+        'generated': job.generated_count, 'requested': job.question_count,
+        'error': job.error_message,
+        'source_based': job.generation_backend == 'deterministic-fallback',
+        'review_url': reverse('learning:quiz_question_edit', args=[quiz.pk, job.first_question_id]) if job.first_question_id else '',
+    }})
 
 
 @login_required

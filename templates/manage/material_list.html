@@ -5,7 +5,7 @@
 {% block content %}
 <section class="panel">
     <p class="eyebrow">Course content</p>
-    <h2>Manage materials</h2>
+    <h2>Manage materials</h2><a class="ghost-button" href="{% url 'core:manage_ingestion_jobs' %}">Background jobs</a>
     <p class="muted">{% if user.is_superuser or user.role == 'admin' %}All courses.{% else %}Only your own courses are shown.{% endif %}</p>
     <form method="get" class="button-row">
         <input type="text" name="q" value="{{ filters.q }}" placeholder="Search title or author">

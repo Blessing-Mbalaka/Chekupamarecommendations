@@ -11,7 +11,11 @@ tests/uat/node_modules/
 .env
 .env.*
 !.env.example
+!.env.docker.example
+!.env.vps.example
 .venv/
+.docker-wheels/*
+!.docker-wheels/.gitkeep
 *.log
 
 # Generated retrieval/model artifacts (database-backed chunks are rebuilt)

@@ -81,12 +81,14 @@
                                 <span>User management</span>
                             </a>
                         {% endif %}
+                        {% if quizzes_enabled %}
                         <a href="{% url 'learning:quiz_list' %}" class="nav-link {% if '/learning/quizzes/' in request.path %}nav-link--active{% endif %}">
                             <span class="nav-icon" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" focusable="false"><path d="M5 3h14v18H5zm3 4v2h8V7zm0 4v2h8v-2zm0 4v2h5v-2z"/></svg>
                             </span>
                             <span>{% if user.is_staff or user.role == 'lecturer' or user.role == 'ta' or user.role == 'admin' %}Quiz Builder{% else %}Quizzes{% endif %}</span>
                         </a>
+                        {% endif %}
                         <a href="{% url 'chatbot:chat' %}" class="nav-link {% if request.path|slice:':9' == '/chatbot/' %}nav-link--active{% endif %}">
                             <span class="nav-icon" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" focusable="false"><path d="M4 4h16v11H7l-3 3zm2 2v7.17L6.17 13H18V6zm2 3h8v2H8z"/></svg>
@@ -195,16 +197,20 @@
             const tours = {
                 student: [...commonStart,
                     { title: 'Your profile', copy: 'Review your account identity, institution, role, and personal settings. Your learning history remains attached to this account.', url: '{% url "accounts:profile" %}' },
-                    { title: 'Module settings', copy: 'Select the modules you are enrolled in. These choices control which approved materials, quizzes, recommendations, and module-grounded chatbot answers you can access.', url: '{% url "accounts:module_settings" %}' },
+                    { title: 'Module settings', copy: 'Select the modules you are enrolled in. These choices control which approved materials, recommendations, and module-grounded chatbot answers you can access.', url: '{% url "accounts:module_settings" %}' },
                     { title: 'Learning materials', copy: 'Browse lecturer-approved documents and external resources for your modules. Open source records, previews, and full documents without leaving the learning workflow.', url: '{% url "learning:material_list" %}' },
+                    {% if quizzes_enabled %}
                     { title: 'Quizzes', copy: 'Take published module quizzes, submit answers, and review your results. Draft quizzes remain hidden until teaching staff review and publish them.', url: '{% url "learning:quiz_list" %}' },
+                    {% endif %}
                     { title: 'Study chatbot', copy: 'Choose a module before asking a question. Answers are grounded in that module’s indexed and approved materials, with citations and optional external recommendations kept clearly separate.', url: '{% url "chatbot:chat" %}' }],
                 lecturer: [...commonStart,
                     { title: 'Topic management', copy: 'Create and edit teaching topics only inside modules assigned to you. The institution administrator controls module creation and lecturer allocation.', url: '{% url "institutions:topic_management" %}' },
                     { title: 'Learning materials', copy: 'See validated material across modules you teach. Material uploaded by another lecturer in the same module is visible for coordination but remains read-only.', url: '{% url "learning:material_list" %}' },
                     { title: 'Material approvals', copy: 'Review API-discovered resources before students see them. Inspect the source, select one or many records, and approve only material appropriate for the module.', url: '{% url "learning:material_approval_list" %}' },
                     { title: 'Manage your uploads', copy: 'Upload, edit, index, and delete your own teaching material. The uploader label provides accountability; colleague uploads are visible but cannot be changed by you.', url: '{% url "core:manage_materials" %}' },
+                    {% if quizzes_enabled %}
                     { title: 'Quiz Builder', copy: 'Create a draft quiz, add questions manually or generate drafts from indexed material, review every question, and publish only when it is ready for students.', url: '{% url "learning:quiz_list" %}' },
+                    {% endif %}
                     { title: 'Study chatbot', copy: 'Test module-grounded answers and citations from the teaching perspective. This helps verify that uploaded and indexed content supports useful student responses.', url: '{% url "chatbot:chat" %}' },
                     { title: 'Analytics', copy: 'Review site use and question patterns to identify engagement, difficult topics, and opportunities to improve teaching content.', url: '{% url "analytics_app:site" %}' }],
                 admin: [...commonStart,
@@ -213,7 +219,9 @@
                     { title: 'User and role management', copy: 'Review pending applicants, assign one or many modules, activate accounts, deactivate departing staff, and resend secure setup links. Activation sends the approved allocation by email.', url: '{% url "core:manage_users" %}' },
                     { title: 'Material oversight', copy: 'View uploads by course and uploader, inspect indexing chunks, and edit or remove any material when governance requires it—even after a lecturer account is deactivated or deleted.', url: '{% url "core:manage_materials" %}' },
                     { title: 'Material approvals', copy: 'Oversee API-discovered recommendations before release to students. Approval guards remain in place for every module.', url: '{% url "learning:material_approval_list" %}' },
+                    {% if quizzes_enabled %}
                     { title: 'Quiz Builder', copy: 'Oversee draft and published quizzes, question review, source material, and module assignment.', url: '{% url "learning:quiz_list" %}' },
+                    {% endif %}
                     { title: 'Analytics and health', copy: 'Use analytics to review engagement and recurring questions, then System Health to confirm operational dependencies and configuration.', url: '{% url "analytics_app:site" %}' },
                     { title: 'Study chatbot', copy: 'Verify the final student-facing experience: module selection, grounded responses, citations, and separately presented additional resources.', url: '{% url "chatbot:chat" %}' }]
             };
