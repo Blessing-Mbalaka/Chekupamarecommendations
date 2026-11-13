@@ -35,7 +35,7 @@ services:
   recommendation-web:
     <<: *app
     ports:
-      - "127.0.0.1:${DOCKER_WEB_PORT:-8002}:8000"
+      - "${DOCKER_WEB_BIND:-127.0.0.1}:${DOCKER_WEB_PORT:-8002}:8000"
     mem_limit: 512m
     stop_grace_period: 130s
     depends_on:
