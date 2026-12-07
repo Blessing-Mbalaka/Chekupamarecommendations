@@ -18,6 +18,7 @@ def send_account_setup_email(user, request) -> int:
     """Send a signed setup/reset link. Passwords are never generated or emailed."""
 
     setup_url = account_setup_url(user, request)
+    sign_in_url = request.build_absolute_uri(reverse("login"))
     institution_name = getattr(getattr(user, "institution", None), "name", "the learning platform")
     modules = list(user.courses_taught.order_by("code").values("code", "title"))
     module_names = ", ".join(module["code"] for module in modules)
@@ -25,6 +26,9 @@ def send_account_setup_email(user, request) -> int:
     html_message = render_to_string("emails/account_activation.html", {
         "recipient_name": user.get_full_name() or user.username,
         "institution_name": institution_name,
+        "username": user.username,
+        "institution_code": user.institution.slug,
+        "sign_in_url": sign_in_url,
         "modules": modules,
         "setup_url": setup_url,
     })
@@ -37,6 +41,10 @@ def send_account_setup_email(user, request) -> int:
             "Use the secure link below to set your password. If you were not expecting this invitation, "
             "you can ignore this email.\n\n"
             f"{setup_url}\n\n"
+            f"After setting your password, sign in at {sign_in_url}\n"
+            f"Username: {user.username}\n"
+            f"Institution / faculty code: {user.institution.slug}\n"
+            "Use the password you created using the secure link.\n\n"
             "For your security, no password or SMTP credential is included in this message."
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
@@ -54,6 +62,8 @@ def send_module_allocation_email(user, request) -> int:
     html_message = render_to_string("emails/module_allocation.html", {
         "recipient_name": user.get_full_name() or user.username,
         "institution_name": institution_name,
+        "username": user.username,
+        "institution_code": user.institution.slug,
         "modules": modules,
         "sign_in_url": sign_in_url,
     })
@@ -63,7 +73,10 @@ def send_module_allocation_email(user, request) -> int:
             f"Hello {user.get_full_name() or user.username},\n\n"
             "An administrator updated the modules allocated to your lecturer account:\n\n"
             f"{module_lines}\n\n"
-            "Sign in to view and manage only the materials assigned to your account."
+            f"Sign in: {sign_in_url}\n"
+            f"Username: {user.username}\n"
+            f"Institution / faculty code: {user.institution.slug}\n"
+            "Use your existing password to access your allocated modules."
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[user.email],

@@ -10,6 +10,7 @@ from chatbot.models import ChatMessage
 from core.services.temp_functions.commonquestions import find_common_question
 from ingestion.services.vector_store import retrieve_chunks
 from learning.models import Course, Material
+from learning.permissions import visible_suggestions
 from learning.services.discovery import REPUTABLE_PROVIDER_NAMES, discover_curated_content, import_curated_results
 from recommendations.services.engine import store_recommendations
 from recommendations.services.llm import (
@@ -129,11 +130,10 @@ def _refresh_academic_discovery(query: str, *, course=None, student=None) -> dic
     }
 
 
-def _external_suggestions(query: str, *, course=None, exclude_ids=None, include_ids=None, limit=2) -> list[dict]:
-    queryset = Material.objects.filter(
-        is_validated=True,
+def _external_suggestions(query: str, *, course=None, exclude_ids=None, include_ids=None, limit=2, viewer=None) -> list[dict]:
+    queryset = visible_suggestions(Material.objects.filter(
         source_origin=Material.SourceOrigin.EXTERNAL,
-    ).select_related("course", "topic")
+    ).select_related("course", "topic"), viewer)
     if course:
         queryset = queryset.filter(course=course)
     if exclude_ids:
@@ -348,6 +348,7 @@ def _build_grounded_response(
                 "sources": [],
                 "external_suggestions": _external_suggestions(
                     query,
+                    viewer=student,
                     course=inferred_course,
                     include_ids=discovered_material_ids or None,
                     limit=max(2, len(discovered_material_ids)),
@@ -441,6 +442,7 @@ def _build_grounded_response(
     suggestion_limit = 1 if _is_video_query(query) else len(discovered_material_ids)
     external_suggestions = _external_suggestions(
         query,
+        viewer=student,
         course=inferred_course,
         exclude_ids=seen_material_ids,
         include_ids=discovered_material_ids,
@@ -451,6 +453,7 @@ def _build_grounded_response(
     ):
         external_suggestions = _external_suggestions(
             query,
+            viewer=student,
             course=inferred_course,
             exclude_ids=seen_material_ids,
         )
@@ -607,6 +610,7 @@ def stream_bot_response(message: ChatMessage):
                     "sources": [],
                     "external_suggestions": _external_suggestions(
                         query,
+                        viewer=message.session.student,
                         course=inferred_course,
                         include_ids=discovered_material_ids or None,
                         limit=max(2, len(discovered_material_ids)),
@@ -709,6 +713,7 @@ def stream_bot_response(message: ChatMessage):
     suggestion_limit = 1 if _is_video_query(query) else len(discovered_material_ids)
     external_suggestions = _external_suggestions(
         query,
+        viewer=message.session.student,
         course=inferred_course,
         exclude_ids=seen_material_ids,
         include_ids=discovered_material_ids,
@@ -719,6 +724,7 @@ def stream_bot_response(message: ChatMessage):
     ):
         external_suggestions = _external_suggestions(
             query,
+            viewer=message.session.student,
             course=inferred_course,
             exclude_ids=seen_material_ids,
         )

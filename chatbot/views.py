@@ -10,13 +10,14 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import UserRole
 from learning.models import Course, Material
+from learning.permissions import visible_suggestions
 
 from .forms import ChatMessageForm
 from .models import ChatMessage, ChatSession
 from .services.chat_engine import generate_bot_response, stream_bot_response
 
 
-def _hide_unapproved_materials(messages):
+def _hide_unapproved_materials(messages, viewer=None):
     messages = list(messages)
     material_ids = {
         item.get("material_id")
@@ -28,11 +29,14 @@ def _hide_unapproved_materials(messages):
     approved_ids = set(
         Material.objects.filter(pk__in=material_ids, is_validated=True).values_list("pk", flat=True)
     )
+    suggestion_ids = set(
+        visible_suggestions(Material.objects.filter(pk__in=material_ids), viewer).values_list("pk", flat=True)
+    )
     for message in messages:
         metadata = dict(message.metadata)
         for key in ("sources", "external_suggestions"):
             metadata[key] = [
-                item for item in metadata.get(key, []) if item.get("material_id") in approved_ids
+                item for item in metadata.get(key, []) if item.get("material_id") in (suggestion_ids if key == "external_suggestions" else approved_ids)
             ]
         message.metadata = metadata
     return messages
@@ -145,7 +149,7 @@ def chat_view(request):
             "session": session,
             "courses": courses,
             "module_guidance": _module_guidance(request.user, courses, session),
-            "chat_messages": _hide_unapproved_materials(session.messages.all()),
+            "chat_messages": _hide_unapproved_materials(session.messages.all(), request.user),
             "form": form,
         },
     )
