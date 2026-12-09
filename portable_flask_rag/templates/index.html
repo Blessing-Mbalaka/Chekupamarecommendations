@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portable Learning RAG</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Portable, module-scoped retrieval</p>
+        <h1>Learning content assistant</h1>
+        <p>Ask a question and inspect the exact indexed passages used to answer it.</p>
+      </div>
+      <span id="status" class="status">Loading index…</span>
+    </header>
+
+    <section class="query-card" aria-labelledby="ask-title">
+      <h2 id="ask-title">Ask the indexed library</h2>
+      <form id="query-form">
+        <label for="module">Module</label>
+        <select id="module" name="module_id" required>
+          {% for module in modules %}
+          <option value="{{ module.id }}">{{ module.code }} — {{ module.title }}</option>
+          {% endfor %}
+        </select>
+        <label for="query">Student question</label>
+        <textarea id="query" name="query" rows="4" maxlength="1200" required
+          placeholder="For example: How do feedback loops affect system behaviour?"></textarea>
+        <div class="actions">
+          <button type="submit">Retrieve and answer</button>
+          <button type="button" id="search-only" class="secondary">Search only</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="answer-panel" class="answer-card hidden" aria-live="polite">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Grounded response</p>
+          <h2>Answer</h2>
+        </div>
+        <span id="provider" class="pill"></span>
+      </div>
+      <div id="answer" class="answer"></div>
+      <div id="metrics" class="metrics"></div>
+    </section>
+
+    <section id="sources-panel" class="sources-card hidden">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Retrieval evidence</p>
+          <h2>Indexed passages</h2>
+        </div>
+        <span id="result-count" class="pill"></span>
+      </div>
+      <div id="sources" class="sources"></div>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body>
+</html>
+

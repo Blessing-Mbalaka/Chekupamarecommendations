@@ -221,6 +221,12 @@ X_FRAME_OPTIONS = 'DENY'
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 GEMINI_TEXT_MODEL = os.getenv('GEMINI_TEXT_MODEL', 'gemini-3.6-flash')
 GEMINI_EMBED_MODEL = os.getenv('GEMINI_EMBED_MODEL', 'gemini-embedding-2')
+CHAT_TEXT_PROVIDER = os.getenv('CHAT_TEXT_PROVIDER', 'auto').strip().lower()
+if CHAT_TEXT_PROVIDER not in {'auto', 'gemini', 'ollama'}:
+    raise ImproperlyConfigured('CHAT_TEXT_PROVIDER must be auto, gemini, or ollama.')
+CHAT_CONTEXT_CHARACTER_LIMIT = int(os.getenv('CHAT_CONTEXT_CHARACTER_LIMIT', '8000'))
+CHAT_ANSWER_CACHE_ENABLED = os.getenv('CHAT_ANSWER_CACHE_ENABLED', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
+CHAT_FAQ_CACHE_ENABLED = os.getenv('CHAT_FAQ_CACHE_ENABLED', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
 INGESTION_REQUIRE_EMBEDDINGS = os.getenv('INGESTION_REQUIRE_EMBEDDINGS', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
 QUIZ_OLLAMA_MODEL = os.getenv('QUIZ_OLLAMA_MODEL', os.getenv('OLLAMA_TEXT_MODEL', 'tinyllama:latest'))
 QUIZ_CONTEXT_CHARACTERS = int(os.getenv('QUIZ_CONTEXT_CHARACTERS', '1800'))

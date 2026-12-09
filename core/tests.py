@@ -19,6 +19,8 @@ from recommendations.models import Recommendation
 from core.services.demo import CURATED_SYSTEMS_THINKING_VIDEOS, seed_curated_systems_videos
 from django.core.cache import cache
 from pathlib import Path
+from ingestion.services.vector_store import _corpus_revision_key
+from recommendations.services.llm import chat_generation_signature
 
 
 class DashboardTests(TestCase):
@@ -206,9 +208,10 @@ class CommonQuestionWarmupTests(TestCase):
         mock_embed.assert_called_once_with("First question?")
 
     @patch("core.services.temp_functions.commonquestions.embed_text", return_value=([0.98, 0.02], "test"))
-    def test_find_common_question_returns_semantically_similar_cached_answer(self, mock_embed):
+    def test_find_common_question_returns_same_question_cached_answer(self, mock_embed):
         cache.clear()
         course = Course.objects.create(code="FAQ102", title="Systems FAQ")
+        material = Material.objects.create(course=course, title="FAQ evidence", is_validated=True)
         cache_key = "common-questions-warmup:semantic-match"
         cache.set(
             cache_key,
@@ -217,18 +220,20 @@ class CommonQuestionWarmupTests(TestCase):
                 "section": "Feedback",
                 "step": "",
                 "course_id": course.pk,
+                "corpus_revision": cache.get(_corpus_revision_key(), "initial"),
+                "generation_signature": chat_generation_signature(),
                 "embedding": [1.0, 0.0],
                 "embedding_backend": "test",
                 "payload": {
                     "text": "Delays weaken trust in diagnostic results.",
-                    "metadata": {"grounded": True, "response_backend": "gemini"},
+                    "metadata": {"grounded": True, "response_backend": "gemini", "sources": [{"material_id": material.pk}]},
                 },
             },
         )
         cache.set(COMMON_QUESTIONS_INDEX_CACHE_KEY, [cache_key])
 
         payload = find_common_question(
-            "Why do slow lab results make clinicians distrust diagnostics?",
+            "HOW DO FEEDBACK DELAYS AFFECT CLINICIAN TRUST?",
             course=course,
         )
 
@@ -272,6 +277,8 @@ class CommonQuestionWarmupTests(TestCase):
             {
                 "question": "What is a causal loop diagram?",
                 "course_id": course.pk,
+                "corpus_revision": cache.get(_corpus_revision_key(), "initial"),
+                "generation_signature": chat_generation_signature(),
                 "embedding": [1.0, 0.0],
                 "embedding_backend": "test",
                 "payload": {"text": "A cached answer", "metadata": {}},
@@ -293,6 +300,8 @@ class CommonQuestionWarmupTests(TestCase):
             {
                 "question": "What is a causal loop diagram?",
                 "course_id": course.pk,
+                "corpus_revision": cache.get(_corpus_revision_key(), "initial"),
+                "generation_signature": chat_generation_signature(),
                 "embedding": [1.0, 0.0],
                 "embedding_backend": "test",
                 "payload": {

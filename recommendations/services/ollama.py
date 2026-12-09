@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import time
 from urllib import error, request
@@ -18,7 +19,9 @@ OLLAMA_TOP_K = int(os.getenv("OLLAMA_TOP_K", "3"))
 OLLAMA_REPEAT_PENALTY = float(os.getenv("OLLAMA_REPEAT_PENALTY", "1.1"))
 OLLAMA_NUM_PREDICT = int(os.getenv("OLLAMA_NUM_PREDICT", "300"))
 OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "2048" if "tinyllama" in OLLAMA_TEXT_MODEL.lower() else "4096"))
 MODEL_CACHE = {"models": [], "fetched_at": 0.0}
+logger = logging.getLogger(__name__)
 
 
 def _get_json(url: str, timeout_seconds: float):
@@ -63,6 +66,7 @@ def _generation_options() -> dict:
         "top_k": OLLAMA_TOP_K,
         "repeat_penalty": OLLAMA_REPEAT_PENALTY,
         "num_predict": OLLAMA_NUM_PREDICT,
+        "num_ctx": OLLAMA_NUM_CTX,
     }
 
 
@@ -84,7 +88,8 @@ def generate_text(system_instruction: str, prompt: str, *, model: str | None = N
         payload['options']['num_predict'] = max_output_tokens
     try:
         data = _post_json(f"{OLLAMA_BASE_URL}/generate", payload, timeout_seconds or OLLAMA_TEXT_TIMEOUT)
-    except (error.URLError, TimeoutError, ValueError):
+    except (error.URLError, TimeoutError, ValueError) as exc:
+        logger.warning("Ollama generation failed: %s (HTTP %s)", type(exc).__name__, getattr(exc, "code", "n/a"))
         return ""
     return data.get("response", "").strip()
 
@@ -110,6 +115,7 @@ def generate_text_stream(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    completed = False
     try:
         with request.urlopen(req, timeout=timeout_seconds or OLLAMA_TEXT_TIMEOUT) as response:
             for raw_line in response:
@@ -120,9 +126,14 @@ def generate_text_stream(
                 if token:
                     yield token
                 if data.get("done"):
+                    completed = True
                     break
-    except (error.URLError, TimeoutError, ValueError):
-        return
+    except (error.URLError, TimeoutError, ValueError) as exc:
+        # Do not silently cache a partial answer as a successful completion.
+        logger.warning("Ollama stream failed: %s (HTTP %s)", type(exc).__name__, getattr(exc, "code", "n/a"))
+        raise RuntimeError("Ollama answer stream did not complete.") from None
+    if not completed:
+        raise RuntimeError("Ollama answer stream ended before completion.")
 
 
 def embed_text(text: str):

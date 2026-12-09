@@ -14,6 +14,8 @@ from core.services.temp_functions.commonquestions import (
 from ingestion.models import ContentChunk
 from learning.models import AssessmentQuestion, BaselineAssessment, Course, Material
 from learning.services.discovery import REPUTABLE_PROVIDER_NAMES
+from ingestion.services.vector_store import _corpus_revision_key
+from recommendations.services.llm import chat_generation_signature
 from chatbot.services.chat_engine import (
     _refresh_academic_discovery,
     _select_matches,
@@ -66,6 +68,8 @@ class ChatbotFlowTests(TestCase):
                 "section": "Mechanics",
                 "step": "",
                 "course_id": self.course.pk,
+                "corpus_revision": cache.get(_corpus_revision_key(), "initial"),
+                "generation_signature": chat_generation_signature(),
                 "embedding": [1.0, 0.0],
                 "embedding_backend": "test",
                 "payload": {
@@ -74,7 +78,7 @@ class ChatbotFlowTests(TestCase):
                         "rag_only": True,
                         "grounded": True,
                         "response_backend": "gemini",
-                        "sources": [],
+                        "sources": [{"material_id": self.material.pk}],
                         "external_suggestions": [],
                         "provider_statuses": [],
                     },
@@ -85,14 +89,14 @@ class ChatbotFlowTests(TestCase):
 
     @patch("core.services.temp_functions.commonquestions.embed_text", return_value=([0.99, 0.01], "test"))
     @patch("chatbot.services.chat_engine.retrieve_chunks", side_effect=AssertionError("RAG should not run for an FAQ hit"))
-    def test_semantic_faq_match_is_checked_before_rag(self, mock_retrieve, mock_embed):
+    def test_exact_faq_match_is_checked_before_rag(self, mock_retrieve, mock_embed):
         cache.clear()
         self._cache_course_faq()
         session = ChatSession.objects.get(student=self.student)
         message = ChatMessage.objects.create(
             session=session,
             sender=ChatMessage.Sender.STUDENT,
-            content="Can you explain the connection between acceleration, mass, and force?",
+            content="How does force relate to mass and acceleration?",
         )
 
         payload = generate_bot_response(message)
@@ -114,7 +118,7 @@ class ChatbotFlowTests(TestCase):
         message = ChatMessage.objects.create(
             session=session,
             sender=ChatMessage.Sender.STUDENT,
-            content="What links mass and acceleration to force?",
+            content="HOW DOES FORCE RELATE TO MASS AND ACCELERATION?",
         )
 
         events = list(stream_bot_response(message))

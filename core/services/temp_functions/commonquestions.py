@@ -7,14 +7,15 @@ from pathlib import Path
 from django.conf import settings
 from django.core.cache import cache
 
-from recommendations.services.llm import cosine_similarity, embed_text
+from recommendations.services.llm import chat_generation_signature, embed_text
+from ingestion.services.vector_store import _corpus_revision_key
+from learning.models import Material
 
 
-COMMON_QUESTIONS_INDEX_CACHE_KEY = "common-questions-warmup:keys"
-COMMON_QUESTIONS_CACHE_PREFIX = "common-questions-warmup:"
+COMMON_QUESTIONS_INDEX_CACHE_KEY = "common-questions-warmup:v2:keys"
+COMMON_QUESTIONS_CACHE_PREFIX = "common-questions-warmup:v2:"
 COMMON_QUESTIONS_CACHE_TIMEOUT = 60 * 60 * 12
 DEFAULT_COMMON_QUESTIONS_PATH = settings.BASE_DIR / "common questions.md"
-DEFAULT_COMMON_QUESTION_SIMILARITY_THRESHOLD = 0.82
 
 QUESTION_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*\S)\s*$")
 HEADING_LINE_RE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$")
@@ -234,43 +235,43 @@ def _index_key(course=None):
 
 
 def find_common_question(query: str, *, course=None, threshold: float | None = None) -> dict | None:
-    """Return the closest course-scoped warmed FAQ answer above the confidence threshold."""
+    """Reuse answers only for the same question, never merely the same topic."""
+    # threshold remains accepted for legacy callers; vector similarity no longer
+    # establishes that a cached answer addresses the same task.
+
+    if not getattr(settings, "CHAT_FAQ_CACHE_ENABLED", True):
+        return None
 
     cache_keys = cache.get(_index_key(course)) or []
     entries = cache.get_many(cache_keys).values()
     course_id = getattr(course, "pk", None)
+    corpus_revision = cache.get(_corpus_revision_key(), "initial")
+    generation_signature = chat_generation_signature()
+    question_key = _faq_question_key(query)
     candidates = [
         entry
         for entry in entries
         if entry.get("course_id") == course_id
-        and entry.get("embedding")
         and entry.get("payload", {}).get("metadata", {}).get("grounded") is True
+        and entry.get("corpus_revision") == corpus_revision
+        and entry.get("generation_signature") == generation_signature
+        and _faq_question_key(entry.get("question", "")) == question_key
     ]
     if not candidates:
         return None
 
-    query_embedding, query_backend = embed_text(query)
-    if not query_embedding:
-        return None
-
+    # Approval can change without reindexing chunks. Recheck it before serving text.
     best_entry = None
-    best_score = 0.0
     for entry in candidates:
-        if entry.get("embedding_backend") != query_backend:
+        sources = entry["payload"]["metadata"].get("sources", [])
+        source_ids = {source.get("material_id") for source in sources}
+        if not source_ids or None in source_ids:
             continue
-        score = cosine_similarity(query_embedding, entry["embedding"])
-        if score > best_score:
+        if Material.objects.filter(pk__in=source_ids, course_id=course_id, is_validated=True).count() == len(source_ids):
             best_entry = entry
-            best_score = score
-
-    minimum_score = (
-        float(getattr(settings, "COMMON_QUESTION_SIMILARITY_THRESHOLD", DEFAULT_COMMON_QUESTION_SIMILARITY_THRESHOLD))
-        if threshold is None
-        else float(threshold)
-    )
-    if best_entry is None or best_score < minimum_score:
+            break
+    if best_entry is None:
         return None
-
     payload = deepcopy(best_entry["payload"])
     metadata = payload.setdefault("metadata", {})
     source_backend = metadata.get("response_backend", "")
@@ -279,10 +280,16 @@ def find_common_question(query: str, *, course=None, threshold: float | None = N
         "question": best_entry["question"],
         "section": best_entry.get("section", ""),
         "step": best_entry.get("step", ""),
-        "score": round(best_score, 4),
+        "score": 1.0,
+        "match_type": "exact-question",
         "source_backend": source_backend,
     }
     return payload
+
+
+def _faq_question_key(value: str) -> str:
+    # Preserve every word (including negation); ignore case and punctuation only.
+    return " ".join(re.findall(r"\w+", value.casefold()))
 
 
 def warm_common_question_cache(*, path: str | Path | None = None, course=None, limit: int | None = None) -> list[dict]:
@@ -304,6 +311,8 @@ def warm_common_question_cache(*, path: str | Path | None = None, course=None, l
             **entry,
             "cache_key": cache_key,
             "course_id": course_id,
+            "corpus_revision": cache.get(_corpus_revision_key(), "initial"),
+            "generation_signature": chat_generation_signature(),
             "embedding": embedding,
             "embedding_backend": embedding_backend,
             "payload": payload,

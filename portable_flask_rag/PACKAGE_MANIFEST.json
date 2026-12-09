@@ -1,0 +1,12 @@
+{
+  "artifact": "Portable Learning RAG Flask App",
+  "catalog_file": "content/catalog.json.gz",
+  "catalog_sha256": "972196c6a4fbf89e6370412452bdfdf5d7b1c6331d5799d90c00a631d3166436",
+  "excluded": [
+    "user accounts",
+    "student profiles",
+    "chat history",
+    "API keys",
+    "Django database"
+  ]
+}

@@ -20,9 +20,25 @@ def backend_status(include_models: bool = True):
     models = ollama.list_models() if include_models else []
     return {
         "gemini": gemini.is_configured(),
+        "gemini_key_set": bool(gemini.GEMINI_API_KEY),
+        "gemini_model": gemini.GEMINI_TEXT_MODEL,
+        "text_provider": getattr(settings, "CHAT_TEXT_PROVIDER", "auto"),
+        "ollama_model": ollama.OLLAMA_TEXT_MODEL,
         "ollama": bool(models) if include_models else ollama.is_available(),
         "ollama_models": [model.get("name", "") for model in models],
     }
+
+
+def chat_generation_signature() -> str:
+    """Changing models or generation settings must not reuse a previous answer."""
+    return json.dumps({
+        "version": 2,
+        "provider": getattr(settings, "CHAT_TEXT_PROVIDER", "auto"),
+        "gemini_configured": bool(gemini.GEMINI_API_KEY),
+        "gemini_model": gemini.GEMINI_TEXT_MODEL,
+        "ollama_model": ollama.OLLAMA_TEXT_MODEL,
+        "ollama_options": ollama._generation_options(),
+    }, sort_keys=True)
 
 
 def refine_search_query(student_message: str, challenge_text: str = "", lecturer_text: str = "") -> tuple[str, str]:
@@ -50,11 +66,12 @@ def refine_search_query(student_message: str, challenge_text: str = "", lecturer
 
 
 def generate_chat_text(system_instruction: str, contents: list[str]) -> tuple[str, str]:
-    if gemini.is_configured():
+    provider = getattr(settings, "CHAT_TEXT_PROVIDER", "auto")
+    if provider in {"auto", "gemini"} and gemini.is_configured():
         response = gemini.generate_text(system_instruction, contents)
         if response:
             return response, "gemini"
-    if ollama.is_available():
+    if provider in {"auto", "ollama"} and ollama.is_available():
         response = ollama.generate_text(
             system_instruction,
             "\n".join(contents),
@@ -85,11 +102,12 @@ def generate_quiz_text(system_instruction, contents, *, json_schema, max_output_
 
 
 def generate_chat_text_stream(system_instruction: str, contents: list[str]):
-    if gemini.is_configured():
+    provider = getattr(settings, "CHAT_TEXT_PROVIDER", "auto")
+    if provider in {"auto", "gemini"} and gemini.is_configured():
         response = gemini.generate_text(system_instruction, contents)
         if response:
             return iter([response]), "gemini"
-    if ollama.is_available():
+    if provider in {"auto", "ollama"} and ollama.is_available():
         return (
             ollama.generate_text_stream(
                 system_instruction,
@@ -104,7 +122,7 @@ def generate_chat_text_stream(system_instruction: str, contents: list[str]):
 
 
 def embed_text(text: str) -> tuple[list[float], str]:
-    if gemini.is_configured():
+    if gemini.is_embedding_configured():
         embedding = gemini.embed_text(text)
         if embedding:
             return embedding, "gemini"
@@ -120,7 +138,7 @@ def embed_texts(texts: list[str]) -> list[tuple[list[float], str]]:
         return []
     if len(texts) == 1:
         return [embed_text(texts[0])]
-    if gemini.is_configured():
+    if gemini.is_embedding_configured():
         embeddings = gemini.embed_texts(texts)
         if len(embeddings) == len(texts) and all(embeddings):
             return [(embedding, "gemini") for embedding in embeddings]

@@ -1,12 +1,23 @@
 import json
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
+from urllib.error import HTTPError
 
 from recommendations.services import gemini, llm, ollama
 
 
 class LlmBackendTests(SimpleTestCase):
+    @override_settings(CHAT_TEXT_PROVIDER="gemini")
+    @patch("recommendations.services.llm.gemini.is_configured", return_value=True)
+    @patch("recommendations.services.llm.gemini.generate_text", return_value="")
+    @patch("recommendations.services.llm.ollama.generate_text")
+    def test_gemini_evaluation_never_silently_uses_ollama(self, local, cloud, configured):
+        self.assertEqual(llm.generate_chat_text("Use sources", ["Question"]), ("", "fallback"))
+        stream, backend = llm.generate_chat_text_stream("Use sources", ["Question"])
+        self.assertEqual(list(stream), [])
+        local.assert_not_called()
+
     @patch("recommendations.services.llm.gemini.is_configured", return_value=True)
     @patch("recommendations.services.llm.gemini.generate_text", return_value="calculus derivatives beginner video")
     def test_refine_search_query_prefers_gemini(self, mock_generate_text, mock_is_configured):
@@ -48,6 +59,12 @@ class LlmBackendTests(SimpleTestCase):
 
 
 class OllamaServiceTests(SimpleTestCase):
+    @patch("recommendations.services.ollama.request.urlopen")
+    def test_stream_without_completion_marker_raises_instead_of_accepting_partial_answer(self, urlopen):
+        urlopen.return_value.__enter__.return_value = [b'{"response":"Partial answer","done":false}\n']
+        with self.assertRaisesRegex(RuntimeError, "before completion"):
+            list(ollama.generate_text_stream("Use sources", "Question"))
+
     def assert_generation_options(self, options):
         self.assertEqual(
             options,
@@ -57,6 +74,7 @@ class OllamaServiceTests(SimpleTestCase):
                 "top_k": ollama.OLLAMA_TOP_K,
                 "repeat_penalty": ollama.OLLAMA_REPEAT_PENALTY,
                 "num_predict": ollama.OLLAMA_NUM_PREDICT,
+                "num_ctx": ollama.OLLAMA_NUM_CTX,
             },
         )
 
@@ -119,6 +137,24 @@ class OllamaServiceTests(SimpleTestCase):
 
 
 class GeminiServiceTests(SimpleTestCase):
+    def tearDown(self):
+        gemini._mark_success()
+        gemini._mark_success(embedding=True)
+
+    @patch("recommendations.services.gemini.GEMINI_API_KEY", "test-key")
+    @patch("recommendations.services.gemini._post_json")
+    def test_embedding_failure_does_not_disable_text_generation(self, post):
+        post.side_effect = [
+            HTTPError("https://example.test", 404, "Missing embedding model", {}, None),
+            {"candidates": [{"content": {"parts": [{"text": "Correct definition"}]}}]},
+        ]
+        self.assertEqual(gemini.embed_text("causal loop diagram"), [])
+        self.assertTrue(gemini.is_configured())
+        self.assertEqual(gemini.generate_text("Use sources", ["Evidence", "Question"]), "Correct definition")
+        self.assertNotIn("key=", post.call_args.args[0])
+        self.assertEqual(post.call_args.args[1]["contents"][0]["role"], "user")
+
+    @patch("recommendations.services.gemini.GEMINI_API_KEY", "test-key")
     @patch("recommendations.services.gemini.is_configured", return_value=True)
     @patch("recommendations.services.gemini._post_json")
     def test_embed_texts_batches_inputs(self, mock_post_json, mock_is_configured):
